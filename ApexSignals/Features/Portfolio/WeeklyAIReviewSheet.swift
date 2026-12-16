@@ -564,7 +564,7 @@ private struct WeeklySessionsCard: View {
                                 Text((session.netPnL >= 0 ? "+$" : "-$") + Format.price(abs(session.netPnL)))
                                     .font(.caption2.weight(.semibold))
                                     .monospacedDigit()
-                                    .foregroundStyle(session.trades > 0 ? Theme.change(session.netPnL) : .tertiary)
+                                    .foregroundStyle(session.trades > 0 ? Theme.change(session.netPnL) : Color.secondary)
                             }
                             .frame(minWidth: 74, alignment: .trailing)
                         }

@@ -741,90 +741,98 @@ private struct JournalEmptyStateCard: View {
 
 // MARK: - Previews
 
-#Preview("Journal – Populated") {
-    let ud = UserDefaults(suiteName: "preview.journal.populated") ?? .standard
-    let settings = AppSettings(defaults: ud)
-    let portfolio = PortfolioStore(settings: settings)
-    let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
-    var checklistDone = JournalChecklistItem.freshDefaults()
-    checklistDone[0].isChecked = true
-    checklistDone[1].isChecked = true
-    checklistDone[2].isChecked = true
-    checklistDone[3].isChecked = true
+private enum JournalPreviewFactory {
+    @MainActor
+    static func makePopulated() -> (settings: AppSettings, portfolio: PortfolioStore, psychology: PsychologyStore) {
+        let ud = UserDefaults(suiteName: "preview.journal.populated") ?? .standard
+        let settings = AppSettings(defaults: ud)
+        let portfolio = PortfolioStore(settings: settings)
+        let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
+        var checklistDone = JournalChecklistItem.freshDefaults()
+        checklistDone[0].isChecked = true
+        checklistDone[1].isChecked = true
+        checklistDone[2].isChecked = true
+        checklistDone[3].isChecked = true
 
-    let now = Date()
-    psychology.saveEntry(
-        JournalEntry(
-            id: UUID(),
-            createdAt: now.addingTimeInterval(-7200),
-            updatedAt: now.addingTimeInterval(-3600),
-            positionID: UUID(),
-            signalID: nil,
-            symbol: "BTCUSDT",
-            market: .futures,
-            timeframe: .h1,
-            side: .long,
-            mood: .calm,
-            preTradeThesis: "4H bullish structure reclaim above 67,400 with funding cooling.",
-            checklist: checklistDone,
-            postTradeReflection: "Waited for candle close and scaled TP1/TP2 cleanly.",
-            lessonLearned: "Patience at HTF liquidity pays best.",
-            slDisciplineFollowed: true,
-            outcomePnL: 428.50,
-            outcomeR: 2.14
+        let now = Date()
+        psychology.saveEntry(
+            JournalEntry(
+                id: UUID(),
+                createdAt: now.addingTimeInterval(-7200),
+                updatedAt: now.addingTimeInterval(-3600),
+                positionID: UUID(),
+                signalID: nil,
+                symbol: "BTCUSDT",
+                market: .futures,
+                timeframe: .h1,
+                side: .long,
+                mood: .calm,
+                preTradeThesis: "4H bullish structure reclaim above 67,400 with funding cooling.",
+                checklist: checklistDone,
+                postTradeReflection: "Waited for candle close and scaled TP1/TP2 cleanly.",
+                lessonLearned: "Patience at HTF liquidity pays best.",
+                slDisciplineFollowed: true,
+                outcomePnL: 428.50,
+                outcomeR: 2.14
+            )
         )
-    )
-    psychology.saveEntry(
-        JournalEntry(
-            id: UUID(),
-            createdAt: now.addingTimeInterval(-21600),
-            updatedAt: now.addingTimeInterval(-18000),
-            positionID: UUID(),
-            signalID: nil,
-            symbol: "SOLUSDT",
-            market: .futures,
-            timeframe: .m15,
-            side: .long,
-            mood: .fomo,
-            preTradeThesis: "Chased green 15m breakout candle after missing entry.",
-            checklist: JournalChecklistItem.freshDefaults(),
-            postTradeReflection: "Widened stop under local wick and took larger loss.",
-            lessonLearned: "Skip entries more than 1 ATR away from invalidation.",
-            slDisciplineFollowed: false,
-            outcomePnL: -185.20,
-            outcomeR: -1.42
+        psychology.saveEntry(
+            JournalEntry(
+                id: UUID(),
+                createdAt: now.addingTimeInterval(-21600),
+                updatedAt: now.addingTimeInterval(-18000),
+                positionID: UUID(),
+                signalID: nil,
+                symbol: "SOLUSDT",
+                market: .futures,
+                timeframe: .m15,
+                side: .long,
+                mood: .fomo,
+                preTradeThesis: "Chased green 15m breakout candle after missing entry.",
+                checklist: JournalChecklistItem.freshDefaults(),
+                postTradeReflection: "Widened stop under local wick and took larger loss.",
+                lessonLearned: "Skip entries more than 1 ATR away from invalidation.",
+                slDisciplineFollowed: false,
+                outcomePnL: -185.20,
+                outcomeR: -1.42
+            )
         )
-    )
-    psychology.saveEntry(
-        JournalEntry(
-            id: UUID(),
-            createdAt: now.addingTimeInterval(-43200),
-            updatedAt: now.addingTimeInterval(-43200),
-            positionID: nil,
-            signalID: nil,
-            symbol: "ETHUSDT",
-            market: .spot,
-            timeframe: .h4,
-            side: .long,
-            mood: .confident,
-            preTradeThesis: "Tracking ETH/BTC reclaim with strong spot CVD.",
-            checklist: checklistDone,
-            postTradeReflection: "",
-            lessonLearned: "Keep risk fixed at 1% even on high-conviction setups.",
-            slDisciplineFollowed: true,
-            outcomePnL: nil,
-            outcomeR: nil
+        psychology.saveEntry(
+            JournalEntry(
+                id: UUID(),
+                createdAt: now.addingTimeInterval(-43200),
+                updatedAt: now.addingTimeInterval(-43200),
+                positionID: nil,
+                signalID: nil,
+                symbol: "ETHUSDT",
+                market: .spot,
+                timeframe: .h4,
+                side: .long,
+                mood: .confident,
+                preTradeThesis: "Tracking ETH/BTC reclaim with strong spot CVD.",
+                checklist: checklistDone,
+                postTradeReflection: "",
+                lessonLearned: "Keep risk fixed at 1% even on high-conviction setups.",
+                slDisciplineFollowed: true,
+                outcomePnL: nil,
+                outcomeR: nil
+            )
         )
-    )
+        return (settings, portfolio, psychology)
+    }
+}
+
+#Preview("Journal – Populated") {
+    let env = JournalPreviewFactory.makePopulated()
 
     ScrollView {
         JournalView(onCreateEntry: {}, onEditEntry: { _ in }, onOpenWeeklyReview: {})
             .padding(Theme.Spacing.lg)
     }
     .background(AppBackground())
-    .environment(settings)
-    .environment(portfolio)
-    .environment(psychology)
+    .environment(env.settings)
+    .environment(env.portfolio)
+    .environment(env.psychology)
     .preferredColorScheme(.dark)
 }
 
