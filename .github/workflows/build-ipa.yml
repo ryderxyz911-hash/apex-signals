@@ -42,7 +42,18 @@ jobs:
           swift run LinuxCheck --offline
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip \
+            && rm -rf /tmp/xcodegen-pkg \
+            && unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen-pkg \
+            && sudo mkdir -p /usr/local/bin /usr/local/share \
+            && sudo /tmp/xcodegen-pkg/xcodegen/install.sh /usr/local \
+            && command -v xcodegen >/dev/null 2>&1; then
+            echo "Installed XcodeGen from universal binary zip"
+          else
+            brew install xcodegen
+          fi
+          xcodegen --version
 
       - name: Generate Xcode project
         run: xcodegen generate
