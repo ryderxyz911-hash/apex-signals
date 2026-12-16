@@ -202,7 +202,8 @@ struct BybitTradingClient: Sendable {
         _ intent: OrderIntent,
         apiKey: String,
         apiSecret: String,
-        environment: TradingEnvironment
+        environment: TradingEnvironment,
+        maxLeverage: Double = TradingSafetyConfig().maxLeverage
     ) async throws -> LiveOrderReceipt {
         guard environment != .paper else {
             throw TradingSafetyError.exchangeError(
@@ -211,7 +212,7 @@ struct BybitTradingClient: Sendable {
             )
         }
         let creds = try TradingValidation.validateCredentials(apiKey: apiKey, apiSecret: apiSecret)
-        try TradingValidation.validatePreFlight(intent, market: intent.market, maxLeverage: nil)
+        try TradingValidation.validatePreFlight(intent, market: intent.market, maxLeverage: maxLeverage)
 
         let base = Self.baseURL(environment: environment)
         let symbol = intent.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

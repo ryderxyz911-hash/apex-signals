@@ -20,9 +20,19 @@ extension TradingMood {
 /// entry point to the Weekly AI Review sheet.
 /// Never auto-triggers AI calls from `.task` or `.onAppear`.
 struct JournalView: View {
-    var onCreateEntry: () -> Void
-    var onEditEntry: (JournalEntry) -> Void
     var onOpenWeeklyReview: () -> Void
+
+    private enum EntrySheet: Identifiable {
+        case create
+        case edit(JournalEntry)
+
+        var id: String {
+            switch self {
+            case .create: return "journal-create"
+            case .edit(let entry): return "journal-edit-\(entry.id.uuidString)"
+            }
+        }
+    }
 
     @Environment(PsychologyStore.self) private var psychology
     @Environment(PortfolioStore.self) private var portfolio
@@ -31,6 +41,7 @@ struct JournalView: View {
     @State private var outcomeFilter: JournalOutcomeFilter = .all
     @State private var searchQuery: String = ""
     @State private var entryPendingDelete: JournalEntry? = nil
+    @State private var activeEntrySheet: EntrySheet? = nil
 
     private var filteredEntries: [JournalEntry] {
         psychology.filteredEntries(
@@ -60,7 +71,7 @@ struct JournalView: View {
                 entryCount: psychology.entries.count,
                 cachedReview: psychology.cachedReview,
                 hasValidCache: hasValidCache,
-                onCreateEntry: onCreateEntry,
+                onCreateEntry: { activeEntrySheet = .create },
                 onOpenWeeklyReview: onOpenWeeklyReview
             )
 
@@ -75,7 +86,7 @@ struct JournalView: View {
             if filteredEntries.isEmpty {
                 JournalEmptyStateCard(
                     isGlobalEmpty: psychology.entries.isEmpty && !hasActiveFilters,
-                    onCreateEntry: onCreateEntry,
+                    onCreateEntry: { activeEntrySheet = .create },
                     onClearFilters: clearFilters
                 )
             } else {
@@ -90,11 +101,22 @@ struct JournalView: View {
                     ForEach(filteredEntries) { entry in
                         JournalEntryRow(
                             entry: entry,
-                            onEdit: { onEditEntry(entry) },
+                            onEdit: { activeEntrySheet = .edit(entry) },
                             onRequestDelete: { entryPendingDelete = entry }
                         )
                     }
                 }
+            }
+        }
+        .sheet(item: $activeEntrySheet) { sheet in
+            switch sheet {
+            case .create:
+                JournalEntrySheet(mode: .newStandalone)
+            case .edit(let entry):
+                let linkedPos = entry.positionID.flatMap { id in
+                    portfolio.positions.first(where: { $0.id == id })
+                }
+                JournalEntrySheet(mode: .edit(entry, linkedPosition: linkedPos))
             }
         }
         .confirmationDialog(
@@ -826,7 +848,7 @@ private enum JournalPreviewFactory {
     let env = JournalPreviewFactory.makePopulated()
 
     ScrollView {
-        JournalView(onCreateEntry: {}, onEditEntry: { _ in }, onOpenWeeklyReview: {})
+        JournalView(onOpenWeeklyReview: {})
             .padding(Theme.Spacing.lg)
     }
     .background(AppBackground())
@@ -843,7 +865,7 @@ private enum JournalPreviewFactory {
     let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
 
     ScrollView {
-        JournalView(onCreateEntry: {}, onEditEntry: { _ in }, onOpenWeeklyReview: {})
+        JournalView(onOpenWeeklyReview: {})
             .padding(Theme.Spacing.lg)
     }
     .background(AppBackground())

@@ -5802,5 +5802,99 @@ private func runPhase5Reg44(fixedClock: @escaping @Sendable () -> Int64) async {
                 && comboSecGenRefreshClosedOK
         )
     }
+
+    // 45. Binance Live checkPermissions enforces market-specific permission (.futures vs .spot)
+    do {
+        let transport = Phase5MockHTTPTransport()
+        let spotOnlyJSON = #"{"ipRestrict":true,"enableWithdrawals":false,"enableReading":true,"enableSpotAndMarginTrading":true,"enableFutures":false}"#
+        let futuresOnlyJSON = #"{"ipRestrict":true,"enableWithdrawals":false,"enableReading":true,"enableSpotAndMarginTrading":false,"enableFutures":true}"#
+        transport.enqueue(json: spotOnlyJSON)
+        transport.enqueue(json: spotOnlyJSON)
+        transport.enqueue(json: futuresOnlyJSON)
+        transport.enqueue(json: futuresOnlyJSON)
+        let client = BinanceTradingClient(transport: transport, nowMs: fixedClock)
+
+        var spotOnlyRejectedFutures = false
+        do {
+            _ = try await client.checkPermissions(apiKey: "k", apiSecret: "s", environment: .live, market: .futures)
+        } catch let e as TradingSafetyError where e == .missingTradingPermission(.futures) {
+            spotOnlyRejectedFutures = true
+        } catch {}
+
+        let spotOnlyPassedSpot = (try? await client.checkPermissions(apiKey: "k", apiSecret: "s", environment: .live, market: .spot))?.canTradeSpot == true
+
+        var futuresOnlyRejectedSpot = false
+        do {
+            _ = try await client.checkPermissions(apiKey: "k", apiSecret: "s", environment: .live, market: .spot)
+        } catch let e as TradingSafetyError where e == .missingTradingPermission(.spot) {
+            futuresOnlyRejectedSpot = true
+        } catch {}
+
+        let futuresOnlyPassedFutures = (try? await client.checkPermissions(apiKey: "k", apiSecret: "s", environment: .live, market: .futures))?.canTradeFutures == true
+
+        check(
+            "P5 REG-45 Binance Live checkPermissions rejects missing requested market permission (.futures/.spot) while permitting matching market",
+            spotOnlyRejectedFutures && spotOnlyPassedSpot && futuresOnlyRejectedSpot && futuresOnlyPassedFutures
+        )
+    }
+
+    // 46. Binance & Bybit placeOrder enforce default 5x maxLeverage cap pre-flight (0 HTTP calls) and OrderExecutor forwards custom config.maxLeverage
+    do {
+        let bTransport = Phase5MockHTTPTransport()
+        let yTransport = Phase5MockHTTPTransport()
+        let binance = BinanceTradingClient(transport: bTransport, nowMs: fixedClock)
+        let bybit = BybitTradingClient(transport: yTransport, nowMs: fixedClock)
+        let overLevIntent = phase5ValidIntent(leverage: 15.0)
+
+        var binanceRejectedOverCap = false
+        do {
+            _ = try await binance.placeOrder(overLevIntent, apiKey: "k", apiSecret: "s", environment: .testnet)
+        } catch let e as TradingSafetyError where e == .leverageExceedsCap(requested: 15.0, cap: 5.0) {
+            binanceRejectedOverCap = true
+        } catch {}
+
+        var bybitRejectedOverCap = false
+        do {
+            _ = try await bybit.placeOrder(overLevIntent, apiKey: "k", apiSecret: "s", environment: .testnet)
+        } catch let e as TradingSafetyError where e == .leverageExceedsCap(requested: 15.0, cap: 5.0) {
+            bybitRejectedOverCap = true
+        } catch {}
+
+        let zeroHTTPOnOverCap = bTransport.callCount == 0 && yTransport.callCount == 0
+
+        // Custom config.maxLeverage = 8.0 forwarded cleanly through OrderExecutor
+        let execTransport = Phase5MockHTTPTransport()
+        execTransport.enqueue(json: #"{"leverage":8}"#)
+        execTransport.enqueue(json: #"{"orderId":9001,"executedQty":"0.1","avgPrice":"65000"}"#)
+        execTransport.enqueue(json: #"{"algoId":9002,"algoStatus":"NEW"}"#)
+        execTransport.enqueue(json: #"{"algoId":9003,"algoStatus":"NEW"}"#)
+        let store = InMemorySecretStore()
+        _ = store.set("TN_KEY", for: Keychain.Account.tradingAPIKey(exchange: .binance, environment: .testnet))
+        _ = store.set("TN_SEC", for: Keychain.Account.tradingAPISecret(exchange: .binance, environment: .testnet))
+        let exec = OrderExecutor(
+            binanceClient: BinanceTradingClient(transport: execTransport, nowMs: fixedClock),
+            bybitClient: BybitTradingClient(transport: Phase5MockHTTPTransport(), nowMs: fixedClock),
+            secretStore: store,
+            biometric: Phase5MockBiometric(result: .success(())),
+            safetyController: TradingSafetyController(mode: .testnetSemiAuto, testnetValidated: true)
+        )
+        let customCfg = TradingSafetyConfig(riskPercent: 1.0, maxLeverage: 8.0, maxOpenPositions: 3, minConfidence: 60.0)
+        let intent8x = phase5ValidIntent(tp2: nil, tp3: nil, leverage: 8.0)
+        let receipt8x = try? await exec.executeSemiAuto(
+            intent: intent8x,
+            exchange: .binance,
+            environment: .testnet,
+            disciplineStatus: .clear,
+            config: customCfg
+        )
+        let forwardedCustomCapOK = receipt8x?.entryOrderId == "9001"
+            && (execTransport.requests.first?.url?.absoluteString.contains("leverage=8") == true)
+
+        check(
+            "P5 REG-46 Binance & Bybit placeOrder enforce default 5x leverage cap pre-flight (0 HTTP) and OrderExecutor forwards custom maxLeverage",
+            binanceRejectedOverCap && bybitRejectedOverCap && zeroHTTPOnOverCap && forwardedCustomCapOK
+        )
+    }
 }
+
 

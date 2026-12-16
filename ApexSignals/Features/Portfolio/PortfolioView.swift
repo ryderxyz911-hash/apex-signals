@@ -34,7 +34,6 @@ struct PortfolioView: View {
     private enum PortfolioSheet: Identifiable {
         case journalNew
         case journalForPosition(PaperPosition)
-        case journalEdit(JournalEntry)
         case editStopLoss(PaperPosition)
         case weeklyReview
 
@@ -42,7 +41,6 @@ struct PortfolioView: View {
             switch self {
             case .journalNew: return "journal-new"
             case .journalForPosition(let p): return "journal-pos-\(p.id.uuidString)"
-            case .journalEdit(let e): return "journal-edit-\(e.id.uuidString)"
             case .editStopLoss(let p): return "edit-sl-\(p.id.uuidString)"
             case .weeklyReview: return "weekly-review"
             }
@@ -140,11 +138,7 @@ struct PortfolioView: View {
         case .backtest:
             BacktestView()
         case .journal:
-            JournalView(
-                onCreateEntry: { activeSheet = .journalNew },
-                onEditEntry: { activeSheet = .journalEdit($0) },
-                onOpenWeeklyReview: { activeSheet = .weeklyReview }
-            )
+            JournalView(onOpenWeeklyReview: { activeSheet = .weeklyReview })
         case .signals:
             signalsSection
         }
@@ -208,11 +202,6 @@ struct PortfolioView: View {
             } else {
                 JournalEntrySheet(mode: .newFromPosition(pos))
             }
-        case .journalEdit(let entry):
-            let linkedPos = entry.positionID.flatMap { id in
-                portfolio.positions.first(where: { $0.id == id })
-            }
-            JournalEntrySheet(mode: .edit(entry, linkedPosition: linkedPos))
         case .editStopLoss(let pos):
             EditStopLossSheet(position: pos)
                 .presentationDetents([.medium, .large])

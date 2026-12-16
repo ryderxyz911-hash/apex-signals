@@ -658,7 +658,7 @@ enum TradingValidation {
             throw TradingSafetyError.invalidPriceGeometry
         }
 
-        guard intent.leverage.isFinite, intent.leverage > 0 else {
+        guard intent.leverage.isFinite, intent.leverage > 0, intent.leverage <= 1_000.0 else {
             throw TradingSafetyError.invalidPriceGeometry
         }
 
@@ -668,10 +668,6 @@ enum TradingValidation {
             }
             if intent.leverage > maxLeverage + 1e-9 {
                 throw TradingSafetyError.leverageExceedsCap(requested: intent.leverage, cap: maxLeverage)
-            }
-        } else {
-            guard intent.leverage <= 1_000.0 else {
-                throw TradingSafetyError.invalidPriceGeometry
             }
         }
     }

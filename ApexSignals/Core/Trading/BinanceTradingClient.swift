@@ -125,6 +125,12 @@ struct BinanceTradingClient: Sendable {
             if !canTradeSpot && !canTradeFutures {
                 throw TradingSafetyError.readOnlyKeyRejected
             }
+            if market == .futures && !canTradeFutures {
+                throw TradingSafetyError.missingTradingPermission(.futures)
+            }
+            if market == .spot && !canTradeSpot {
+                throw TradingSafetyError.missingTradingPermission(.spot)
+            }
 
             let scopes = [canTradeSpot ? "Spot" : nil, canTradeFutures ? "Futures" : nil]
                 .compactMap { $0 }
@@ -186,7 +192,8 @@ struct BinanceTradingClient: Sendable {
         _ intent: OrderIntent,
         apiKey: String,
         apiSecret: String,
-        environment: TradingEnvironment
+        environment: TradingEnvironment,
+        maxLeverage: Double = TradingSafetyConfig().maxLeverage
     ) async throws -> LiveOrderReceipt {
         guard environment != .paper else {
             throw TradingSafetyError.exchangeError(
@@ -195,7 +202,7 @@ struct BinanceTradingClient: Sendable {
             )
         }
         let creds = try TradingValidation.validateCredentials(apiKey: apiKey, apiSecret: apiSecret)
-        try TradingValidation.validatePreFlight(intent, market: intent.market, maxLeverage: nil)
+        try TradingValidation.validatePreFlight(intent, market: intent.market, maxLeverage: maxLeverage)
 
         let symbol = intent.symbol.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         switch intent.market {

@@ -261,7 +261,8 @@ final class OrderExecutor: @unchecked Sendable {
                 exchange: exchange,
                 apiKey: creds.key,
                 apiSecret: creds.secret,
-                environment: environment
+                environment: environment,
+                maxLeverage: config.maxLeverage
             )
             let summary = "Filled \(TradingFormatting.decimal(receipt.filledQuantity)) @ \(TradingFormatting.decimal(receipt.averageEntryPrice)) (SL=\(receipt.stopLossOrderId ?? "none"), TPs=\(receipt.takeProfitOrderIds.count))"
             appendAudit(
@@ -523,7 +524,8 @@ final class OrderExecutor: @unchecked Sendable {
                 exchange: exchange,
                 apiKey: creds.key,
                 apiSecret: creds.secret,
-                environment: environment
+                environment: environment,
+                maxLeverage: config.maxLeverage
             )
             let summary = "Auto-filled \(TradingFormatting.decimal(receipt.filledQuantity)) @ \(TradingFormatting.decimal(receipt.averageEntryPrice)) (risk $\(TradingFormatting.decimal(sizing.riskUSD, maxFractionDigits: 2)), lev \(TradingFormatting.decimal(sizing.effectiveLeverage, maxFractionDigits: 2))x)"
             appendAudit(
@@ -579,7 +581,8 @@ final class OrderExecutor: @unchecked Sendable {
         exchange: TradingExchange,
         apiKey: String,
         apiSecret: String,
-        environment: TradingEnvironment
+        environment: TradingEnvironment,
+        maxLeverage: Double
     ) async throws -> LiveOrderReceipt {
         switch exchange {
         case .binance:
@@ -587,14 +590,16 @@ final class OrderExecutor: @unchecked Sendable {
                 intent,
                 apiKey: apiKey,
                 apiSecret: apiSecret,
-                environment: environment
+                environment: environment,
+                maxLeverage: maxLeverage
             )
         case .bybit:
             return try await bybitClient.placeOrder(
                 intent,
                 apiKey: apiKey,
                 apiSecret: apiSecret,
-                environment: environment
+                environment: environment,
+                maxLeverage: maxLeverage
             )
         }
     }
