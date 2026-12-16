@@ -147,6 +147,13 @@ final class ChartViewModel {
         guard let service else { return }
         let reqScope = ChartScope(timeframe: timeframe, market: market)
         let reqGen = scopeGeneration
+        defer {
+            if scopeGeneration == reqGen && timeframe == reqScope.timeframe && market == reqScope.market {
+                councilTask?.cancel()
+                isLive = false
+                isLoading = false
+            }
+        }
         councilTask?.cancel()
         isLoading = true
         errorMessage = nil
@@ -189,11 +196,6 @@ final class ChartViewModel {
             let delay = min(30.0, pow(2.0, Double(min(attempt, 5))))
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
         }
-        if scopeGeneration == reqGen && timeframe == reqScope.timeframe && market == reqScope.market {
-            councilTask?.cancel()
-            isLive = false
-            isLoading = false
-        }
     }
 
     func refreshCouncil() async {
@@ -205,7 +207,6 @@ final class ChartViewModel {
     func askAICouncil(forceRefresh: Bool = false) async -> AICouncilOutcome? {
         guard let council else { return nil }
         let reqScope = ChartScope(timeframe: timeframe, market: market)
-        let reqGen = scopeGeneration
         let reqKey = CouncilRunner.cacheKey(symbol: symbol, market: reqScope.market, timeframe: reqScope.timeframe)
 
         guard !localAskingScopes.contains(reqKey),
@@ -215,7 +216,7 @@ final class ChartViewModel {
 
         localAskingScopes.insert(reqKey)
         defer { localAskingScopes.remove(reqKey) }
-        if scopeGeneration == reqGen && timeframe == reqScope.timeframe && market == reqScope.market {
+        if timeframe == reqScope.timeframe && market == reqScope.market {
             aiError = nil
         }
 
@@ -230,24 +231,25 @@ final class ChartViewModel {
             forceRefresh: forceRefresh
         )
         if let outcome {
-            portfolio?.recordSignal(outcome.signal, allowAutoPaperTrade: true)
-            let alertRes: AlertDispatchResult? = outcome.signal.isActionable
-                ? await alerts?.handleSignal(outcome.signal)
-                : nil
-            if scopeGeneration == reqGen && timeframe == reqScope.timeframe && market == reqScope.market {
-                aiOutcome = outcome
+            let resolvedOutcome = council.cachedAIOutcome(symbol: symbol, market: reqScope.market, timeframe: reqScope.timeframe) ?? outcome
+            if timeframe == reqScope.timeframe && market == reqScope.market {
+                aiOutcome = resolvedOutcome
                 aiError = nil
-                signal = outcome.signal
+                signal = resolvedOutcome.signal
                 if let cachedQuant = council.cachedResult(symbol: symbol, market: reqScope.market, timeframe: reqScope.timeframe) {
                     quantSignal = cachedQuant.signal
                     context = cachedQuant.context
                 }
                 signalRevision += 1
-                if let alertRes {
+            }
+            portfolio?.recordSignal(outcome.signal, allowAutoPaperTrade: true)
+            if outcome.signal.isActionable {
+                let alertRes = await alerts?.handleSignal(outcome.signal)
+                if timeframe == reqScope.timeframe && market == reqScope.market {
                     lastAlertResult = alertRes
                 }
             }
-        } else if scopeGeneration == reqGen && timeframe == reqScope.timeframe && market == reqScope.market {
+        } else if timeframe == reqScope.timeframe && market == reqScope.market {
             aiError = council.aiError(symbol: symbol, market: reqScope.market, timeframe: reqScope.timeframe)
         }
         return outcome

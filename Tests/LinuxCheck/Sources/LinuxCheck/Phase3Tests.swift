@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -4548,6 +4549,114 @@ private actor ArmedStepGate {
     }
 }
 
+private actor TaskCancelObservingGate {
+    private var arrivedCount = 0
+    private var cancelledCount = 0
+    private var arrivalWaiters: [CheckedContinuation<Void, Never>] = []
+    private var cancelWaiters: [CheckedContinuation<Void, Never>] = []
+    private var pendingWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var cancelledIDs: Set<UUID> = []
+
+    func waitUntilCancelledByTask() async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await self.suspendWaiter(id: id)
+        } onCancel: {
+            Task { await self.cancelWaiter(id: id) }
+        }
+    }
+
+    private func suspendWaiter(id: UUID) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let alreadyCancelled = cancelledIDs.remove(id) != nil || Task.isCancelled
+            if alreadyCancelled {
+                cancelledCount += 1
+                resumeCancelWaiters()
+                cont.resume(throwing: CancellationError())
+                return
+            }
+            arrivedCount += 1
+            resumeArrivalWaiters()
+            pendingWaiters[id] = cont
+        }
+    }
+
+    private func cancelWaiter(id: UUID) {
+        if let cont = pendingWaiters.removeValue(forKey: id) {
+            cancelledCount += 1
+            resumeCancelWaiters()
+            cont.resume(throwing: CancellationError())
+        } else {
+            cancelledIDs.insert(id)
+        }
+    }
+
+    func waitUntilFirstArrived() async {
+        if arrivedCount >= 1 { return }
+        await withCheckedContinuation { cont in
+            if arrivedCount >= 1 {
+                cont.resume()
+            } else {
+                arrivalWaiters.append(cont)
+            }
+        }
+    }
+
+    func waitUntilCancelled() async {
+        if cancelledCount >= 1 { return }
+        await withCheckedContinuation { cont in
+            if cancelledCount >= 1 {
+                cont.resume()
+            } else {
+                cancelWaiters.append(cont)
+            }
+        }
+    }
+
+    func observedCancellationCount() -> Int {
+        cancelledCount
+    }
+
+    func releaseAllWithCancellation() {
+        let pending = Array(pendingWaiters.values)
+        pendingWaiters.removeAll()
+        for cont in pending {
+            cont.resume(throwing: CancellationError())
+        }
+    }
+
+    private func resumeArrivalWaiters() {
+        let pending = arrivalWaiters
+        arrivalWaiters.removeAll()
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+
+    private func resumeCancelWaiters() {
+        let pending = cancelWaiters
+        cancelWaiters.removeAll()
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+}
+
+@MainActor
+private func waitForMainActorProperty(_ predicate: @escaping @MainActor () -> Bool) async {
+    while !predicate() {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            withObservationTracking {
+                _ = predicate()
+            } onChange: {
+                Task { @MainActor in
+                    cont.resume()
+                }
+            }
+        }
+    }
+}
+
 private func makeScaledBullishCandles(count: Int = 250,
                                       basePrice: Double,
                                       stepSeconds: Double,
@@ -4931,5 +5040,319 @@ private func runPhase3ChartScopeAndCancellationTests() async {
         check("CouncilRunner Rev1 #2 regression: cancelling evaluate mid-HTF fetch returns nil and does not cache degraded empty-HTF result",
               cancelledResult == nil && cachedNil && lastErrNil && evaluatingCleared,
               "resNil=\(cancelledResult == nil) cachedNil=\(cachedNil) errNil=\(lastErrNil) evalCleared=\(evaluatingCleared)")
+    }
+
+    // 5. A5b-1 regression: rapid ABA bounce (.h1 -> .h4 -> .h1) during in-flight askAICouncil (HTTP 200)
+    do {
+        let h1Candles = makeScaledBullishCandles(count: 250, basePrice: 100_000, stepSeconds: Timeframe.h1.seconds)
+        let h4Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.h4.seconds)
+        let d1Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.d1.seconds)
+        let w1Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.w1.seconds)
+
+        let h1StreamReady = ScopeSignalEvent()
+        let exchange = MockExchangeClient(
+            id: .binance,
+            candlesHandler: { _, tf, _, _, _ in
+                switch tf {
+                case .h1: return h1Candles
+                case .h4: return h4Candles
+                case .d1: return d1Candles
+                default: return w1Candles
+                }
+            },
+            candleStreamHandler: { _, tf, _ in
+                AsyncThrowingStream { cont in
+                    if tf == .h1 {
+                        Task { await h1StreamReady.signal() }
+                    }
+                    cont.onTermination = { _ in }
+                }
+            }
+        )
+
+        let llmGate = FirstCallGate()
+        let llmCalls = CounterActor()
+        let llmTransport = AsyncMockHTTPTransport { _ in
+            _ = await llmCalls.increment()
+            _ = await llmGate.onCall()
+            return (Phase3Fixtures.openAIWrap(aiJSON), 200)
+        }
+        let newsTransport = MockHTTPTransport { _ in (rssXML, 200) }
+        let aiService = AICouncilService(
+            llmClient: LLMClient(transport: llmTransport),
+            newsClient: NewsClient(transport: newsTransport)
+        )
+
+        let suiteName = "ApexSignals.M13.A5b1.\(UUID().uuidString)"
+
+        let (market, council, portfolio, alerts, vm) = await MainActor.run {
+            let ud = UserDefaults(suiteName: suiteName)!
+            ud.removePersistentDomain(forName: suiteName)
+            let settings = AppSettings(defaults: ud)
+            settings.aiProvider = .openai
+            settings.autoPaperTrade = false
+            settings.localAlertsEnabled = false
+            settings.telegramAlertsEnabled = false
+            let secrets = InMemorySecretStore(initial: [AIProvider.openai.keychainAccount: "sk-test-a5b1"])
+            let m = MarketDataService(settings: settings, clients: [.binance: exchange], fearGreedFetcher: offlineFearGreed)
+            let c = CouncilRunner(market: m, settings: settings, aiService: aiService, secretStore: secrets)
+            let p = PortfolioStore(settings: settings)
+            let a = AlertService(settings: settings, secretStore: secrets)
+            let v = ChartViewModel(symbol: "BTCUSDT", timeframe: .h1, market: .futures)
+            v.attach(m, council: c, portfolio: p, alerts: a)
+            return (m, c, p, a, v)
+        }
+
+        let loadTask = Task { @MainActor in await vm.run() }
+        await h1StreamReady.wait()
+        loadTask.cancel()
+        await loadTask.value
+
+        await vm.refreshCouncil()
+
+        let askTask = Task { @MainActor in
+            await vm.askAICouncil(forceRefresh: false)
+        }
+        await llmGate.waitForFirstCall()
+
+        let (onH1Before, onH4, backOnH1Spinner) = await MainActor.run { () -> (Bool, Bool, Bool) in
+            let initial = vm.isAskingAI
+            vm.timeframe = .h4
+            vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
+            let h4Asking = vm.isAskingAI
+            vm.timeframe = .h1
+            vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
+            let backAsking = vm.isAskingAI
+            return (initial, h4Asking, backAsking)
+        }
+
+        // Attempt a duplicate ask while in-flight on .h1 to confirm single-request dedup
+        let dupOutcome = await vm.askAICouncil(forceRefresh: false)
+
+        await llmGate.release()
+        let h1Outcome = await askTask.value
+        let totalLLMCalls = await llmCalls.value()
+
+        let (finalTF, askingAfter, vmAITF, vmSigMode, vmErrNil) = await MainActor.run { () -> (Timeframe, Bool, Timeframe?, SignalMode?, Bool) in
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+            return (vm.timeframe, vm.isAskingAI, vm.aiOutcome?.signal.timeframe, vm.signal?.mode, vm.aiError == nil)
+        }
+
+        check("ChartViewModel A5b-1 regression: rapid ABA bounce (.h1 -> .h4 -> .h1) during in-flight askAICouncil (200 OK) preserves spinner, dedupes LLM call, and updates .h1 UI on completion",
+              onH1Before && !onH4 && backOnH1Spinner
+              && dupOutcome == nil && totalLLMCalls == 1
+              && h1Outcome?.signal.timeframe == .h1
+              && finalTF == .h1 && !askingAfter
+              && vmAITF == .h1 && vmSigMode == .ai && vmErrNil,
+              "onH4=\(onH4) backSpinner=\(backOnH1Spinner) llmCalls=\(totalLLMCalls) askingAfter=\(askingAfter) vmAI=\(String(describing: vmAITF)) vmSigMode=\(String(describing: vmSigMode))")
+    }
+
+    // 6. A5b-2 regression: rapid ABA bounce (.h1 -> .h4 -> .h1) during in-flight askAICouncil (HTTP 429 error)
+    do {
+        let h1Candles = makeScaledBullishCandles(count: 250, basePrice: 100_000, stepSeconds: Timeframe.h1.seconds)
+        let h4Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.h4.seconds)
+        let d1Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.d1.seconds)
+        let w1Candles = makeScaledBullishCandles(count: 250, basePrice: 50_000, stepSeconds: Timeframe.w1.seconds)
+
+        let h1StreamReady = ScopeSignalEvent()
+        let exchange = MockExchangeClient(
+            id: .binance,
+            candlesHandler: { _, tf, _, _, _ in
+                switch tf {
+                case .h1: return h1Candles
+                case .h4: return h4Candles
+                case .d1: return d1Candles
+                default: return w1Candles
+                }
+            },
+            candleStreamHandler: { _, tf, _ in
+                AsyncThrowingStream { cont in
+                    if tf == .h1 {
+                        Task { await h1StreamReady.signal() }
+                    }
+                    cont.onTermination = { _ in }
+                }
+            }
+        )
+
+        let llmGate = FirstCallGate()
+        let llmCalls = CounterActor()
+        let llmTransport = AsyncMockHTTPTransport { _ in
+            _ = await llmCalls.increment()
+            _ = await llmGate.onCall()
+            return (Data("{\"error\":{\"message\":\"Rate limit exceeded\"}}".utf8), 429)
+        }
+        let newsTransport = MockHTTPTransport { _ in (rssXML, 200) }
+        let aiService = AICouncilService(
+            llmClient: LLMClient(transport: llmTransport),
+            newsClient: NewsClient(transport: newsTransport)
+        )
+
+        let suiteName = "ApexSignals.M13.A5b2.\(UUID().uuidString)"
+
+        let (market, council, portfolio, alerts, vm) = await MainActor.run {
+            let ud = UserDefaults(suiteName: suiteName)!
+            ud.removePersistentDomain(forName: suiteName)
+            let settings = AppSettings(defaults: ud)
+            settings.aiProvider = .openai
+            settings.autoPaperTrade = false
+            settings.localAlertsEnabled = false
+            settings.telegramAlertsEnabled = false
+            let secrets = InMemorySecretStore(initial: [AIProvider.openai.keychainAccount: "sk-test-a5b2"])
+            let m = MarketDataService(settings: settings, clients: [.binance: exchange], fearGreedFetcher: offlineFearGreed)
+            let c = CouncilRunner(market: m, settings: settings, aiService: aiService, secretStore: secrets)
+            let p = PortfolioStore(settings: settings)
+            let a = AlertService(settings: settings, secretStore: secrets)
+            let v = ChartViewModel(symbol: "BTCUSDT", timeframe: .h1, market: .futures)
+            v.attach(m, council: c, portfolio: p, alerts: a)
+            return (m, c, p, a, v)
+        }
+
+        let loadTask = Task { @MainActor in await vm.run() }
+        await h1StreamReady.wait()
+        loadTask.cancel()
+        await loadTask.value
+
+        await vm.refreshCouncil()
+
+        let askTask = Task { @MainActor in
+            await vm.askAICouncil(forceRefresh: false)
+        }
+        await llmGate.waitForFirstCall()
+
+        let (onH1Before, onH4, backOnH1Spinner) = await MainActor.run { () -> (Bool, Bool, Bool) in
+            let initial = vm.isAskingAI
+            vm.timeframe = .h4
+            vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
+            let h4Asking = vm.isAskingAI
+            vm.timeframe = .h1
+            vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
+            let backAsking = vm.isAskingAI
+            return (initial, h4Asking, backAsking)
+        }
+
+        await llmGate.release()
+        let h1Outcome = await askTask.value
+        let totalLLMCalls = await llmCalls.value()
+
+        let (finalTF, askingAfter, vmOutcomeNil, vmErr, councilErr) = await MainActor.run { () -> (Timeframe, Bool, Bool, String?, String?) in
+            let cErr = council.aiError(symbol: "BTCUSDT", market: .futures, timeframe: .h1)
+            UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+            return (vm.timeframe, vm.isAskingAI, vm.aiOutcome == nil, vm.aiError, cErr)
+        }
+
+        check("ChartViewModel A5b-2 regression: rapid ABA bounce (.h1 -> .h4 -> .h1) during in-flight askAICouncil (HTTP 429) clears spinner and surfaces aiError on .h1",
+              onH1Before && !onH4 && backOnH1Spinner
+              && totalLLMCalls == 1 && h1Outcome == nil
+              && finalTF == .h1 && !askingAfter && vmOutcomeNil
+              && vmErr != nil && vmErr == councilErr,
+              "backSpinner=\(backOnH1Spinner) askingAfter=\(askingAfter) vmErr=\(String(describing: vmErr)) councilErr=\(String(describing: councilErr))")
+    }
+
+    // 7. ChartViewModel.run() same-scope cancellation clears isLoading (history fetch), clears isLive (live stream), and cancels councilTask cleanly
+    do {
+        // Part A: cancelling run() while suspended fetching history clears isLoading == false
+        let h1Candles = makeScaledBullishCandles(count: 250, basePrice: 100_000, stepSeconds: Timeframe.h1.seconds)
+        let historyGate = MultiWaiterCancellationGate()
+        let historyExchange = MockExchangeClient(
+            id: .binance,
+            candlesHandler: { _, _, _, _, _ in
+                try await historyGate.waitForDelivery()
+                return h1Candles
+            }
+        )
+
+        let histSuite = "ApexSignals.M13.RunCancelHist.\(UUID().uuidString)"
+        let histVM = await MainActor.run { () -> ChartViewModel in
+            let ud = UserDefaults(suiteName: histSuite)!
+            ud.removePersistentDomain(forName: histSuite)
+            let settings = AppSettings(defaults: ud)
+            let m = MarketDataService(settings: settings, clients: [.binance: historyExchange], fearGreedFetcher: offlineFearGreed)
+            let c = CouncilRunner(market: m, settings: settings, secretStore: InMemorySecretStore())
+            let v = ChartViewModel(symbol: "BTCUSDT", timeframe: .h1, market: .futures)
+            v.attach(m, council: c)
+            return v
+        }
+
+        let histTask = Task { @MainActor in await histVM.run() }
+        await historyGate.waitUntilFirstArrived()
+        let loadingWhileSuspended = await MainActor.run { histVM.isLoading }
+        histTask.cancel()
+        await historyGate.cancelAll()
+        await histTask.value
+        let (loadingAfterHistCancel, liveAfterHistCancel) = await MainActor.run { () -> (Bool, Bool) in
+            UserDefaults(suiteName: histSuite)?.removePersistentDomain(forName: histSuite)
+            return (histVM.isLoading, histVM.isLive)
+        }
+
+        // Part B: cancelling run() while streaming live clears isLive == false and cancels councilTask cleanly
+        let m15Candles = makeScaledBullishCandles(count: 250, basePrice: 100_000, stepSeconds: Timeframe.m15.seconds)
+        let lastM15 = m15Candles.last!
+        let liveTickCandle = Candle(
+            time: lastM15.time,
+            open: lastM15.open,
+            high: max(lastM15.high, lastM15.close + 5),
+            low: lastM15.low,
+            close: lastM15.close + 5,
+            volume: lastM15.volume + 10,
+            isClosed: false
+        )
+        let councilHTFGate = TaskCancelObservingGate()
+        let liveExchange = MockExchangeClient(
+            id: .binance,
+            candlesHandler: { _, tf, _, _, _ in
+                if tf == .h1 || tf == .h4 {
+                    try await councilHTFGate.waitUntilCancelledByTask()
+                }
+                return m15Candles
+            },
+            candleStreamHandler: { _, _, _ in
+                AsyncThrowingStream { cont in
+                    cont.yield(liveTickCandle)
+                    cont.onTermination = { _ in }
+                }
+            }
+        )
+
+        let liveSuite = "ApexSignals.M13.RunCancelLive.\(UUID().uuidString)"
+        let (liveCouncil, liveVM) = await MainActor.run { () -> (CouncilRunner, ChartViewModel) in
+            let ud = UserDefaults(suiteName: liveSuite)!
+            ud.removePersistentDomain(forName: liveSuite)
+            let settings = AppSettings(defaults: ud)
+            let m = MarketDataService(settings: settings, clients: [.binance: liveExchange], fearGreedFetcher: offlineFearGreed)
+            let c = CouncilRunner(market: m, settings: settings, secretStore: InMemorySecretStore())
+            let v = ChartViewModel(symbol: "BTCUSDT", timeframe: .m15, market: .futures)
+            v.attach(m, council: c)
+            return (c, v)
+        }
+
+        let liveTask = Task { @MainActor in await liveVM.run() }
+        await waitForMainActorProperty { liveVM.isLive }
+        await councilHTFGate.waitUntilFirstArrived()
+
+        let (liveBeforeCancel, loadingBeforeLiveCancel) = await MainActor.run { (liveVM.isLive, liveVM.isLoading) }
+        liveTask.cancel()
+        await liveTask.value
+        await councilHTFGate.waitUntilCancelled()
+        await waitForMainActorProperty { !liveVM.isEvaluatingCouncil }
+        await councilHTFGate.releaseAllWithCancellation()
+
+        let councilCancelCount = await councilHTFGate.observedCancellationCount()
+        let (liveAfterCancel, loadingAfterLiveCancel, evalAfterCancel, cachedAfterCancelNil) = await MainActor.run { () -> (Bool, Bool, Bool, Bool) in
+            UserDefaults(suiteName: liveSuite)?.removePersistentDomain(forName: liveSuite)
+            return (
+                liveVM.isLive,
+                liveVM.isLoading,
+                liveVM.isEvaluatingCouncil,
+                liveCouncil.cachedResult(symbol: "BTCUSDT", market: .futures, timeframe: .m15) == nil
+            )
+        }
+
+        check("ChartViewModel run() same-scope cancellation regression: clears isLoading during history fetch, clears isLive during live stream, and cancels councilTask cleanly",
+              loadingWhileSuspended && !loadingAfterHistCancel && !liveAfterHistCancel
+              && liveBeforeCancel && !loadingBeforeLiveCancel
+              && !liveAfterCancel && !loadingAfterLiveCancel
+              && councilCancelCount >= 1 && !evalAfterCancel && cachedAfterCancelNil,
+              "hist=(\(loadingWhileSuspended)->\(loadingAfterHistCancel)) live=(\(liveBeforeCancel)->\(liveAfterCancel)) councilCancelled=\(councilCancelCount) evalAfter=\(evalAfterCancel) cachedNil=\(cachedAfterCancelNil)")
     }
 }
