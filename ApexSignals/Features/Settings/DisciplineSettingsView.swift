@@ -66,6 +66,7 @@ struct DisciplineSettingsView: View {
         Section {
             DisciplineStatusPreviewCard(
                 isEnabled: psychology.config.isEnabled,
+                maxConsecutiveLosses: psychology.config.maxConsecutiveLosses,
                 snapshot: psychology.disciplineSnapshot,
                 onLockExpired: refreshSnapshot
             )
@@ -317,18 +318,18 @@ struct DisciplineSettingsView: View {
     }
 
     private func commitUSDLimit() {
-        let cleaned = usdLimitText
+        let trimmed = usdLimitText
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "$", with: "")
-            .replacingOccurrences(of: ",", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if cleaned.isEmpty {
+        if trimmed.isEmpty {
             usdLimitError = nil
             psychology.config.dailyLossLimitUSD = 0.0
             return
         }
 
-        guard let parsed = Double(cleaned), parsed.isFinite, parsed >= 0 else {
+        guard let parsed = Format.parseDecimal(trimmed), parsed >= 0 else {
             usdLimitError = "Enter a valid non-negative USD amount (or leave blank for Off)."
             return
         }
@@ -354,6 +355,7 @@ struct DisciplineSettingsView: View {
 
 private struct DisciplineStatusPreviewCard: View {
     let isEnabled: Bool
+    let maxConsecutiveLosses: Int
     let snapshot: DisciplineSnapshot
     let onLockExpired: () -> Void
 
@@ -418,7 +420,7 @@ private struct DisciplineStatusPreviewCard: View {
                     metricColumn(
                         title: "Loss Streak",
                         value: "\(snapshot.consecutiveLosses)",
-                        color: snapshot.consecutiveLosses >= 3 ? Theme.down : .primary
+                        color: (maxConsecutiveLosses > 0 && snapshot.consecutiveLosses >= maxConsecutiveLosses) ? Theme.down : .primary
                     )
                     Spacer(minLength: 0)
                     metricColumn(

@@ -144,11 +144,16 @@ final class PsychologyStore {
             entries.append(entry)
         }
         entries = sortEntries(entries)
+        lastReviewWasCacheHit = false
         persistUpsertEntry(entry)
     }
 
     func deleteEntry(id: UUID) {
+        let previousCount = entries.count
         entries.removeAll { $0.id == id }
+        if entries.count != previousCount {
+            lastReviewWasCacheHit = false
+        }
         persistDeleteEntry(id: id)
     }
 

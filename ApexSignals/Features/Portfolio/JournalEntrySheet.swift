@@ -13,6 +13,7 @@ struct JournalEntrySheet: View {
     let mode: JournalEntrySheetMode
 
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(PortfolioStore.self) private var portfolio
     @Environment(WatchlistStore.self) private var watchlist
     @Environment(AppSettings.self) private var settings
     @Environment(\.dismiss) private var dismiss
@@ -145,14 +146,34 @@ struct JournalEntrySheet: View {
                 watchlistSymbols: watchlist.symbols
             )
         case .newFromPosition(let pos):
-            LinkedTradeSummaryCard(position: pos)
+            LinkedTradeSummaryCard(position: resolvedPosition(for: pos))
         case .edit(let entry, let linkedPosition):
-            if let pos = linkedPosition {
+            if let pos = resolvedPosition(for: entry, fallback: linkedPosition) {
                 LinkedTradeSummaryCard(position: pos)
             } else {
-                ExistingEntryIdentityCard(entry: entry)
+                ExistingEntryIdentityCard(entry: resolvedEntry(for: entry))
             }
         }
+    }
+
+    private func resolvedPosition(for snapshot: PaperPosition) -> PaperPosition {
+        portfolio.positions.first(where: { $0.id == snapshot.id }) ?? snapshot
+    }
+
+    private func resolvedPosition(for entry: JournalEntry, fallback: PaperPosition?) -> PaperPosition? {
+        if let posID = entry.positionID,
+           let live = portfolio.positions.first(where: { $0.id == posID }) {
+            return live
+        }
+        if let fallback,
+           let live = portfolio.positions.first(where: { $0.id == fallback.id }) {
+            return live
+        }
+        return fallback
+    }
+
+    private func resolvedEntry(for snapshot: JournalEntry) -> JournalEntry {
+        psychology.entries.first(where: { $0.id == snapshot.id }) ?? snapshot
     }
 
     private func addChecklistItem() {
@@ -197,8 +218,9 @@ struct JournalEntrySheet: View {
             psychology.saveEntry(entry)
 
         case .newFromPosition(let pos):
+            let livePos = resolvedPosition(for: pos)
             let entry = JournalEntry(
-                from: pos,
+                from: livePos,
                 mood: mood,
                 preTradeThesis: cleanedThesis,
                 checklist: checklist,
@@ -210,7 +232,8 @@ struct JournalEntrySheet: View {
             psychology.saveEntry(entry)
 
         case .edit(let existing, let linkedPosition):
-            var updated = existing
+            let latestEntry = resolvedEntry(for: existing)
+            var updated = latestEntry
             updated.updatedAt = now
             updated.mood = mood
             updated.preTradeThesis = cleanedThesis
@@ -218,9 +241,10 @@ struct JournalEntrySheet: View {
             updated.postTradeReflection = cleanedReflection
             updated.lessonLearned = cleanedLesson
             updated.slDisciplineFollowed = slDisciplineFollowed
-            if let pos = linkedPosition, !pos.isOpen, pos.realizedPnL.isFinite, pos.rMultiple.isFinite {
-                updated.outcomePnL = pos.realizedPnL
-                updated.outcomeR = pos.rMultiple
+            let livePos = resolvedPosition(for: latestEntry, fallback: linkedPosition)
+            if let livePos, !livePos.isOpen, livePos.realizedPnL.isFinite, livePos.rMultiple.isFinite {
+                updated.outcomePnL = livePos.realizedPnL
+                updated.outcomeR = livePos.rMultiple
             }
             psychology.saveEntry(updated)
         }
@@ -736,11 +760,13 @@ private struct JournalNotesSectionCard: View {
     let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
+    let portfolio = PortfolioStore(settings: settings)
     let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
 
     JournalEntrySheet(mode: .newStandalone)
         .environment(settings)
         .environment(watchlist)
+        .environment(portfolio)
         .environment(psychology)
         .preferredColorScheme(.dark)
 }
@@ -750,6 +776,7 @@ private struct JournalNotesSectionCard: View {
     let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
+    let portfolio = PortfolioStore(settings: settings)
     let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
     let pos = PaperPosition(
         id: UUID(),
@@ -783,6 +810,7 @@ private struct JournalNotesSectionCard: View {
     JournalEntrySheet(mode: .newFromPosition(pos))
         .environment(settings)
         .environment(watchlist)
+        .environment(portfolio)
         .environment(psychology)
         .preferredColorScheme(.dark)
 }
@@ -792,6 +820,7 @@ private struct JournalNotesSectionCard: View {
     let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
+    let portfolio = PortfolioStore(settings: settings)
     let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
     let existing = JournalEntry(
         id: UUID(),
@@ -816,6 +845,7 @@ private struct JournalNotesSectionCard: View {
     JournalEntrySheet(mode: .edit(existing, linkedPosition: nil))
         .environment(settings)
         .environment(watchlist)
+        .environment(portfolio)
         .environment(psychology)
         .preferredColorScheme(.dark)
 }

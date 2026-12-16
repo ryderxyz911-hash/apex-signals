@@ -579,7 +579,7 @@ struct PaperPositionCard: View {
                             Text("\(position.status.label) · \(position.openedAt, style: .relative) ago")
                                 .font(.caption2).foregroundStyle(.secondary)
                                 .monospacedDigit()
-                            if hasJournalEntry {
+                            if hasJournalEntry && (position.isOpen || onJournal == nil) {
                                 linkedMoodBadge
                             }
                         }
@@ -822,12 +822,7 @@ private struct EditStopLossSheet: View {
     }
 
     private var parsedProposedSL: Double? {
-        let cleaned = slText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: "$", with: "")
-        guard !cleaned.isEmpty, let value = Double(cleaned), value.isFinite else { return nil }
-        return value
+        Format.parseDecimal(slText)
     }
 
     private var canMoveToBreakeven: Bool {
@@ -851,6 +846,20 @@ private struct EditStopLossSheet: View {
     }
 
     private var liveDisciplineWarning: String? {
+        let trimmed = slText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return psychology.validateStopLossChange(
+                side: position.side,
+                entry: position.entryPrice,
+                currentSL: position.activeStopLoss,
+                proposedSL: nil
+            ) ?? DisciplineGuard.validateStopLossChange(
+                side: position.side,
+                entry: position.entryPrice,
+                currentSL: position.activeStopLoss,
+                proposedSL: nil
+            )
+        }
         guard let proposed = parsedProposedSL else { return nil }
         return psychology.validateStopLossChange(
             side: position.side,
@@ -938,21 +947,29 @@ private struct EditStopLossSheet: View {
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
 
-                    TextField(Format.price(position.activeStopLoss), text: $slText)
-                        .keyboardType(.decimalPad)
-                        .submitLabel(.done)
-                        .font(.body.monospacedDigit())
-                        .focused($isFieldFocused)
-                        .padding(.horizontal, Theme.Spacing.md)
-                        .frame(minHeight: 44)
-                        .background(
-                            Theme.surfaceElevated,
-                            in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    TextField(
+                        Format.price(position.activeStopLoss),
+                        text: Binding(
+                            get: { slText },
+                            set: { newValue in
+                                slText = newValue
+                                if !newValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    validationWarning = nil
+                                }
+                            }
                         )
-                        .accessibilityLabel("New Stop-Loss Price")
-                        .onChange(of: slText) { _, _ in
-                            validationWarning = nil
-                        }
+                    )
+                    .keyboardType(.decimalPad)
+                    .submitLabel(.done)
+                    .font(.body.monospacedDigit())
+                    .focused($isFieldFocused)
+                    .padding(.horizontal, Theme.Spacing.md)
+                    .frame(minHeight: 44)
+                    .background(
+                        Theme.surfaceElevated,
+                        in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                    )
+                    .accessibilityLabel("New Stop-Loss Price")
                 }
 
                 if let warning = validationWarning ?? liveDisciplineWarning {

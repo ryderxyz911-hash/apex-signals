@@ -41,4 +41,91 @@ enum Format {
         default: return sign + String(format: "%.0f", v)
         }
     }
+
+    /// Parses user-entered decimal text cleanly across both dot-decimal (US: `"66,400.50"`, `"1,000"`)
+    /// and comma-decimal (EU: `"66400,50"`, `"0,0045"`, `"66.400,50"`) inputs.
+    static func parseDecimal(_ raw: String, locale: Locale = .current) -> Double? {
+        var cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "$", with: "")
+            .replacingOccurrences(of: " ", with: "")
+            .replacingOccurrences(of: "\u{00A0}", with: "")
+            .replacingOccurrences(of: "\u{202F}", with: "")
+        guard !cleaned.isEmpty else { return nil }
+
+        let hasDot = cleaned.contains(".")
+        let hasComma = cleaned.contains(",")
+
+        if hasDot && hasComma {
+            if let lastDot = cleaned.lastIndex(of: "."), let lastComma = cleaned.lastIndex(of: ",") {
+                if lastComma > lastDot {
+                    cleaned = cleaned.replacingOccurrences(of: ".", with: "")
+                    cleaned = cleaned.replacingOccurrences(of: ",", with: ".")
+                } else {
+                    cleaned = cleaned.replacingOccurrences(of: ",", with: "")
+                }
+            }
+        } else if hasComma {
+            let commaCount = cleaned.filter { $0 == "," }.count
+            if commaCount > 1 {
+                guard isValidGrouping(cleaned, separator: ",") else { return nil }
+                cleaned = cleaned.replacingOccurrences(of: ",", with: "")
+            } else {
+                let usesCommaDecimal = locale.decimalSeparator == ","
+                if !usesCommaDecimal && isValidGrouping(cleaned, separator: ",") {
+                    cleaned = cleaned.replacingOccurrences(of: ",", with: "")
+                } else {
+                    cleaned = cleaned.replacingOccurrences(of: ",", with: ".")
+                }
+            }
+        } else if hasDot {
+            let dotCount = cleaned.filter { $0 == "." }.count
+            if dotCount > 1 {
+                guard isValidGrouping(cleaned, separator: ".") else { return nil }
+                cleaned = cleaned.replacingOccurrences(of: ".", with: "")
+            }
+        }
+
+        guard isPlainDecimal(cleaned), let value = Double(cleaned), value.isFinite else {
+            return nil
+        }
+        return value
+    }
+
+    private static func isValidGrouping(_ text: String, separator: Character) -> Bool {
+        var body = text[...]
+        if body.first == "+" || body.first == "-" {
+            body = body.dropFirst()
+        }
+        let parts = body.split(separator: separator, omittingEmptySubsequences: false)
+        guard parts.count >= 2, let first = parts.first else { return false }
+        guard (1...3).contains(first.count),
+              first.first != "0",
+              first.allSatisfy({ ("0"..."9").contains($0) }) else {
+            return false
+        }
+        return parts.dropFirst().allSatisfy { part in
+            part.count == 3 && part.allSatisfy { ("0"..."9").contains($0) }
+        }
+    }
+
+    private static func isPlainDecimal(_ text: String) -> Bool {
+        var body = text[...]
+        if body.first == "+" || body.first == "-" {
+            body = body.dropFirst()
+        }
+        guard !body.isEmpty else { return false }
+        var sawDigit = false
+        var sawDot = false
+        for ch in body {
+            if ("0"..."9").contains(ch) {
+                sawDigit = true
+            } else if ch == "." && !sawDot {
+                sawDot = true
+            } else {
+                return false
+            }
+        }
+        return sawDigit
+    }
 }

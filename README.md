@@ -71,7 +71,7 @@ Tests/LinuxCheck/      compiles the core on Linux and macOS (deterministic offli
 
 ### Running the core tests (Linux or macOS)
 ```bash
-# Deterministic offline suite (374 checks on Linux, 376 on macOS incl. SwiftData JournalEntryRecord round-trips — zero network calls):
+# Deterministic offline suite (376 checks on Linux, 378 on macOS incl. SwiftData JournalEntryRecord round-trips — zero network calls):
 cd Tests/LinuxCheck && swift run LinuxCheck --offline
 
 # Full suite including live exchange REST checks:

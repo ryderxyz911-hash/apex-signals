@@ -15,6 +15,7 @@ struct WeeklyAIReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var generationTask: Task<Void, Never>? = nil
+    @State private var generationToken: UInt64 = 0
     @State private var showClearCacheConfirm: Bool = false
 
     private var hasActiveAPIKey: Bool {
@@ -62,7 +63,6 @@ struct WeeklyAIReviewSheet: View {
                         hasWeeklyData: hasWeeklyData,
                         hasCachedReview: psychology.cachedReview != nil,
                         hasMatchingCache: hasMatchingCache,
-                        wasCacheHit: psychology.lastReviewWasCacheHit,
                         onGenerate: { startGeneration(forceRefresh: false) },
                         onRefresh: { startGeneration(forceRefresh: true) },
                         onCancel: cancelGeneration,
@@ -78,7 +78,7 @@ struct WeeklyAIReviewSheet: View {
                     if let review = activeReview {
                         WeeklyDisciplineHeroCard(
                             review: review,
-                            isCacheHit: psychology.lastReviewWasCacheHit
+                            isCacheFresh: hasMatchingCache
                         )
 
                         WeeklyStatsSummaryCard(summary: review.summary)
@@ -142,6 +142,7 @@ struct WeeklyAIReviewSheet: View {
                 Text("Removes the saved review from this device. You can generate a fresh review anytime.")
             }
             .onDisappear {
+                generationToken &+= 1
                 generationTask?.cancel()
                 generationTask = nil
             }
@@ -150,22 +151,28 @@ struct WeeklyAIReviewSheet: View {
 
     private func startGeneration(forceRefresh: Bool) {
         generationTask?.cancel()
+        generationToken &+= 1
+        let token = generationToken
         let positionsSnapshot = portfolio.positions
         generationTask = Task {
             await psychology.generateWeeklyReview(
                 positions: positionsSnapshot,
                 forceRefresh: forceRefresh
             )
-            generationTask = nil
+            if generationToken == token {
+                generationTask = nil
+            }
         }
     }
 
     private func cancelGeneration() {
+        generationToken &+= 1
         generationTask?.cancel()
         generationTask = nil
     }
 
     private func clearCache() {
+        generationToken &+= 1
         generationTask?.cancel()
         generationTask = nil
         psychology.clearCachedReview()
@@ -217,7 +224,6 @@ private struct WeeklyReviewControlCard: View {
     let hasWeeklyData: Bool
     let hasCachedReview: Bool
     let hasMatchingCache: Bool
-    let wasCacheHit: Bool
     let onGenerate: () -> Void
     let onRefresh: () -> Void
     let onCancel: () -> Void
@@ -241,7 +247,7 @@ private struct WeeklyReviewControlCard: View {
 
                     Spacer(minLength: Theme.Spacing.xs)
 
-                    if wasCacheHit {
+                    if hasMatchingCache {
                         HStack(spacing: Theme.Spacing.xs) {
                             Image(systemName: "internaldrive.fill")
                                 .font(.caption2.weight(.bold))
@@ -353,7 +359,7 @@ private struct WeeklyEmptyActivityCard: View {
 
 private struct WeeklyDisciplineHeroCard: View {
     let review: WeeklyAIReview
-    let isCacheHit: Bool
+    let isCacheFresh: Bool
 
     private var tier: (label: String, icon: String, color: Color) {
         if review.disciplineScore >= 80 {
@@ -405,7 +411,7 @@ private struct WeeklyDisciplineHeroCard: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
 
-                    if isCacheHit {
+                    if isCacheFresh {
                         Text("CACHED")
                             .font(.caption2.weight(.heavy))
                             .foregroundStyle(Theme.cyan)

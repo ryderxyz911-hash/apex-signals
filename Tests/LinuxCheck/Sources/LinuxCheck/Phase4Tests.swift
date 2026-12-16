@@ -1633,6 +1633,111 @@ private func runPsychologyStoreTests() async {
             && abs((afterNonFiniteSync?.outcomeR ?? 0) - 2.2) < 1e-9
             && afterNonFiniteSync?.updatedAt == originalUpdatedAt
     )
+
+    // Regression 11: saveEntry, deleteEntry, and syncOutcome reset lastReviewWasCacheHit after a cache hit
+    let mutSuiteName = "ApexSignals.Phase4.CacheMutation.\(UUID().uuidString)"
+    let mutUD = UserDefaults(suiteName: mutSuiteName)!
+    mutUD.removePersistentDomain(forName: mutSuiteName)
+    defer { mutUD.removePersistentDomain(forName: mutSuiteName) }
+
+    let mutSettings = AppSettings(defaults: mutUD)
+    mutSettings.aiProvider = .openai
+    let mutSecrets = InMemorySecretStore()
+    mutSecrets.set("sk-mut-key", for: AIProvider.openai.keychainAccount)
+    let mutTransport = Phase4MockHTTPTransport()
+    mutTransport.enqueue(json: Phase4Fixtures.openAIEnvelope(content: reviewBody1))
+    mutTransport.enqueue(json: Phase4Fixtures.openAIEnvelope(content: reviewBody2))
+    mutTransport.enqueue(json: Phase4Fixtures.openAIEnvelope(content: reviewBody3))
+    mutTransport.enqueue(json: Phase4Fixtures.openAIEnvelope(content: reviewBody1))
+
+    let mutStore = PsychologyStore(
+        settings: mutSettings,
+        secretStore: mutSecrets,
+        reviewService: WeeklyAIReviewService(llmClient: LLMClient(transport: mutTransport)),
+        defaults: mutUD
+    )
+
+    // 11a. Generate -> cache hit -> saveEntry resets lastReviewWasCacheHit & invalidates cache
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    let hitBeforeSave = mutStore.lastReviewWasCacheHit && mutStore.hasValidCachedReview(trades: trades, now: now)
+    let addedEntry = Phase4Fixtures.makeJournalEntry(
+        createdAt: Phase4Fixtures.utcDate(2026, 6, 15, 11, 0),
+        symbol: "SOLUSDT",
+        mood: .calm
+    )
+    mutStore.saveEntry(addedEntry)
+    let clearedAfterSave = !mutStore.lastReviewWasCacheHit && !mutStore.hasValidCachedReview(trades: trades, now: now)
+
+    // 11b. Re-generate -> cache hit -> deleteEntry(unknown) no-op -> deleteEntry(existing) resets lastReviewWasCacheHit & invalidates cache
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    let hitBeforeDelete = mutStore.lastReviewWasCacheHit && mutStore.hasValidCachedReview(trades: trades, now: now)
+    mutStore.deleteEntry(id: UUID())
+    let unknownDeleteNoOp = mutStore.lastReviewWasCacheHit
+    mutStore.deleteEntry(id: addedEntry.id)
+    let clearedAfterDelete = !mutStore.lastReviewWasCacheHit && !mutStore.hasValidCachedReview(trades: trades, now: now)
+
+    // 11c. Linked open entry -> generate -> cache hit -> syncOutcome on closed position resets lastReviewWasCacheHit
+    var linkedPos = Phase4Fixtures.makePaperPosition(
+        openedAt: Phase4Fixtures.utcDate(2026, 6, 15, 12, 0),
+        closedAt: nil,
+        realizedPnL: 0,
+        riskUSD: 100,
+        status: .open
+    )
+    let linkedJournal = JournalEntry(from: linkedPos, mood: .patient, preTradeThesis: "Sync test", now: Phase4Fixtures.utcDate(2026, 6, 15, 12, 5))
+    mutStore.saveEntry(linkedJournal)
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    let hitBeforeSync = mutStore.lastReviewWasCacheHit
+    linkedPos.status = .tp1Hit
+    linkedPos.closedAt = Phase4Fixtures.utcDate(2026, 6, 15, 13, 0)
+    linkedPos.realizedPnL = 160.0
+    linkedPos.remainingFraction = 0.0
+    mutStore.syncOutcome(for: linkedPos, now: Phase4Fixtures.utcDate(2026, 6, 15, 13, 1))
+    let clearedAfterSync = !mutStore.lastReviewWasCacheHit && mutStore.entry(forPositionID: linkedPos.id)?.outcomePnL == 160.0
+    // Re-hit cache and verify duplicate syncOutcome with identical values is a no-op
+    _ = await mutStore.generateWeeklyReview(trades: trades, now: now, forceRefresh: false)
+    let hitBeforeIdempotentSync = mutStore.lastReviewWasCacheHit
+    mutStore.syncOutcome(for: linkedPos, now: Phase4Fixtures.utcDate(2026, 6, 15, 13, 2))
+    let idempotentSyncPreservesHit = mutStore.lastReviewWasCacheHit
+
+    check(
+        "P4 PsychologyStore saveEntry, deleteEntry & syncOutcome reset lastReviewWasCacheHit on actual mutations",
+        hitBeforeSave
+            && clearedAfterSave
+            && hitBeforeDelete
+            && unknownDeleteNoOp
+            && clearedAfterDelete
+            && hitBeforeSync
+            && clearedAfterSync
+            && hitBeforeIdempotentSync
+            && idempotentSyncPreservesHit
+    )
+
+    // Regression 12: Format.parseDecimal handles US dot-decimal, EU comma-decimal, grouping & rejects malformed strings
+    let enUS = Locale(identifier: "en_US")
+    let deDE = Locale(identifier: "de_DE")
+    let usChecks = Format.parseDecimal("66,400.50", locale: enUS) == 66_400.5
+        && Format.parseDecimal("1,000", locale: enUS) == 1_000.0
+        && Format.parseDecimal("$1,500.25", locale: enUS) == 1_500.25
+        && Format.parseDecimal("1,000,000", locale: enUS) == 1_000_000.0
+        && Format.parseDecimal("66400,50", locale: enUS) == 66_400.5
+        && Format.parseDecimal("0,0045", locale: enUS) == 0.0045
+        && Format.parseDecimal("0,004", locale: enUS) == 0.004
+    let euChecks = Format.parseDecimal("66400,50", locale: deDE) == 66_400.5
+        && Format.parseDecimal("0,0045", locale: deDE) == 0.0045
+        && Format.parseDecimal("66.400,50", locale: deDE) == 66_400.5
+        && Format.parseDecimal("1,000", locale: deDE) == 1.0
+        && Format.parseDecimal("1.000.000", locale: deDE) == 1_000_000.0
+        && Format.parseDecimal("66,400.50", locale: deDE) == 66_400.5
+    let invalidInputs = ["", "   ", "$", "abc", "1,2,3", "1.2.3", "1,234.56.78", "nan", "inf", "1e5", "-", "."]
+    let invalidRejected = invalidInputs.allSatisfy { Format.parseDecimal($0, locale: enUS) == nil && Format.parseDecimal($0, locale: deDE) == nil }
+    check(
+        "P4 Format.parseDecimal handles US/EU decimals & thousands grouping while rejecting malformed input",
+        usChecks && euChecks && invalidRejected
+    )
 }
 
 // MARK: - 4b. PortfolioStore <-> PsychologyStore Wiring & Stop-Loss Edit Tests
