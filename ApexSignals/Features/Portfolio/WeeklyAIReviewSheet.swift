@@ -81,7 +81,10 @@ struct WeeklyAIReviewSheet: View {
                             isCacheFresh: hasMatchingCache
                         )
 
-                        WeeklyStatsSummaryCard(summary: review.summary)
+                        WeeklyStatsSummaryCard(
+                            summary: review.summary,
+                            maxConsecutiveLosses: psychology.config.maxConsecutiveLosses
+                        )
 
                         WeeklySessionsCard(sessions: review.summary.sessions)
 
@@ -115,7 +118,10 @@ struct WeeklyAIReviewSheet: View {
                     } else if !hasWeeklyData {
                         WeeklyEmptyActivityCard()
                     } else {
-                        WeeklyStatsSummaryCard(summary: liveSummary)
+                        WeeklyStatsSummaryCard(
+                            summary: liveSummary,
+                            maxConsecutiveLosses: psychology.config.maxConsecutiveLosses
+                        )
                         WeeklySessionsCard(sessions: liveSummary.sessions)
                     }
                 }
@@ -437,6 +443,7 @@ private struct WeeklyDisciplineHeroCard: View {
 
 private struct WeeklyStatsSummaryCard: View {
     let summary: WeeklyTradingSummary
+    var maxConsecutiveLosses: Int = DisciplineConfig().maxConsecutiveLosses
 
     private let columns = [
         GridItem(.flexible(), spacing: Theme.Spacing.md),
@@ -444,6 +451,10 @@ private struct WeeklyStatsSummaryCard: View {
     ]
 
     private var decidedTrades: Int { summary.wins + summary.losses }
+
+    private var tiltThresholdHit: Bool {
+        maxConsecutiveLosses > 0 && summary.maxConsecutiveLosses >= maxConsecutiveLosses
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -478,9 +489,11 @@ private struct WeeklyStatsSummaryCard: View {
                 kpiTile(
                     title: "Max Loss Streak",
                     value: "\(summary.maxConsecutiveLosses)",
-                    subtitle: summary.maxConsecutiveLosses >= 3 ? "Tilt threshold hit" : "Controlled",
+                    subtitle: tiltThresholdHit
+                        ? "Tilt threshold hit"
+                        : (maxConsecutiveLosses == 0 ? "Tilt lock off" : "Controlled"),
                     icon: "flame.fill",
-                    color: summary.maxConsecutiveLosses >= 3 ? Theme.down : Theme.cyan
+                    color: tiltThresholdHit ? Theme.down : Theme.cyan
                 )
 
                 kpiTile(

@@ -1716,27 +1716,105 @@ private func runPsychologyStoreTests() async {
             && idempotentSyncPreservesHit
     )
 
-    // Regression 12: Format.parseDecimal handles US dot-decimal, EU comma-decimal, grouping & rejects malformed strings
+    // Regression 12: Format.parseDecimal handles US/POSIX/EU decimals, space/comma/dot grouping & strictly rejects malformed strings
     let enUS = Locale(identifier: "en_US")
+    let posix = Locale(identifier: "en_US_POSIX")
     let deDE = Locale(identifier: "de_DE")
-    let usChecks = Format.parseDecimal("66,400.50", locale: enUS) == 66_400.5
-        && Format.parseDecimal("1,000", locale: enUS) == 1_000.0
-        && Format.parseDecimal("$1,500.25", locale: enUS) == 1_500.25
-        && Format.parseDecimal("1,000,000", locale: enUS) == 1_000_000.0
-        && Format.parseDecimal("66400,50", locale: enUS) == 66_400.5
-        && Format.parseDecimal("0,0045", locale: enUS) == 0.0045
-        && Format.parseDecimal("0,004", locale: enUS) == 0.004
-    let euChecks = Format.parseDecimal("66400,50", locale: deDE) == 66_400.5
-        && Format.parseDecimal("0,0045", locale: deDE) == 0.0045
-        && Format.parseDecimal("66.400,50", locale: deDE) == 66_400.5
-        && Format.parseDecimal("1,000", locale: deDE) == 1.0
-        && Format.parseDecimal("1.000.000", locale: deDE) == 1_000_000.0
-        && Format.parseDecimal("66,400.50", locale: deDE) == 66_400.5
-    let invalidInputs = ["", "   ", "$", "abc", "1,2,3", "1.2.3", "1,234.56.78", "nan", "inf", "1e5", "-", "."]
-    let invalidRejected = invalidInputs.allSatisfy { Format.parseDecimal($0, locale: enUS) == nil && Format.parseDecimal($0, locale: deDE) == nil }
+    let frFR = Locale(identifier: "fr_FR")
+    let esES = Locale(identifier: "es_ES")
+
+    let dotLocales = [enUS, posix]
+    let commaLocales = [deDE, frFR, esES]
+    let allLocales = dotLocales + commaLocales
+
+    let universalValidCases: [(String, Double)] = [
+        ("66,400.50", 66_400.5),
+        ("66.400,50", 66_400.5),
+        ("66 400,50", 66_400.5),
+        ("66\u{00A0}400,50", 66_400.5),
+        ("66\u{202F}400,50", 66_400.5),
+        ("1 000 000", 1_000_000.0),
+        ("1,000,000", 1_000_000.0),
+        ("1.000.000", 1_000_000.0),
+        ("66400,50", 66_400.5),
+        ("0,0045", 0.0045),
+        ("0,004", 0.004),
+        ("0.004", 0.004),
+        ("0.0000123", 0.0000123),
+        ("$1,500.25", 1_500.25),
+        ("-$1,000.25", -1_000.25),
+        ("$-500", -500.0),
+        ("+100", 100.0),
+        ("-50", -50.0),
+        ("0", 0.0),
+        ("  42,5  ", 42.5),
+        ("-0,5", -0.5),
+        ("-0.5", -0.5)
+    ]
+
+    let universalValidOK = allLocales.allSatisfy { loc in
+        universalValidCases.allSatisfy { raw, expected in
+            guard let actual = Format.parseDecimal(raw, locale: loc) else { return false }
+            return abs(actual - expected) < 1e-12
+        }
+    }
+    let localeDisambiguationOK = dotLocales.allSatisfy { Format.parseDecimal("1,000", locale: $0) == 1_000.0 }
+        && commaLocales.allSatisfy { Format.parseDecimal("1,000", locale: $0) == 1.0 }
+
+    let invalidInputs = [
+        "",
+        "   ",
+        "$",
+        "abc",
+        "1,2,3",
+        "1.2.3",
+        "1,23.45",
+        "1.23,45",
+        "66,40.50",
+        "66.40,50",
+        "1,2,3.45",
+        "1.2.3,45",
+        "1,,000.50",
+        "1..000,50",
+        "0,100.50",
+        ",100.50",
+        ".100,50",
+        "1,",
+        "1.",
+        "1,000.",
+        "1.000,",
+        ",5",
+        ",500",
+        ".5",
+        "12$34",
+        "12 34",
+        "0 400,50",
+        "66  400,50",
+        "1,234.56.78",
+        "1.234,56,78",
+        "1 000,50.25",
+        "nan",
+        "NaN",
+        "inf",
+        "-inf",
+        "1e5",
+        "1e400",
+        String(repeating: "9", count: 400),
+        ",",
+        ".",
+        "-",
+        "+",
+        "--1",
+        "++1"
+    ]
+    let invalidCheckLocales = [enUS, deDE, posix]
+    let leakedInvalids = invalidInputs.filter { raw in
+        invalidCheckLocales.contains { Format.parseDecimal(raw, locale: $0) != nil }
+    }
     check(
         "P4 Format.parseDecimal handles US/EU decimals & thousands grouping while rejecting malformed input",
-        usChecks && euChecks && invalidRejected
+        universalValidOK && localeDisambiguationOK && leakedInvalids.isEmpty,
+        "universalValidOK=\(universalValidOK) localeDisambiguationOK=\(localeDisambiguationOK) leaked=\(leakedInvalids)"
     )
 }
 
