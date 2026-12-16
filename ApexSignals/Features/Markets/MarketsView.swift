@@ -1,0 +1,260 @@
+import SwiftUI
+import Charts
+
+struct MarketsView: View {
+    @Environment(WatchlistStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(MarketDataService.self) private var market
+    @State private var showAdd = false
+    @State private var editMode: EditMode = .inactive
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    MarketPulseCard()
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    if let error = store.errorMessage, store.allTickers.isEmpty {
+                        ErrorBanner(message: error) { Task { await store.reload() } }
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    }
+                }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+
+                Section {
+                    ForEach(store.symbols, id: \.self) { symbol in
+                        NavigationLink(value: ChartRoute(symbol: symbol)) {
+                            WatchRow(symbol: symbol, ticker: store.ticker(symbol), sparkline: store.sparklines[symbol])
+                        }
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .contextMenu {
+                            Button(role: .destructive) { store.remove(symbol) } label: {
+                                Label("Remove from watchlist", systemImage: "star.slash")
+                            }
+                        }
+                    }
+                    .onDelete { store.remove(atOffsets: $0) }
+                    .onMove { store.move(fromOffsets: $0, toOffset: $1) }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                } header: {
+                    HStack {
+                        Text("Watchlist").font(.headline).foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(store.symbols.count) coins").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .textCase(nil)
+                }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(AppBackground())
+            .environment(\.editMode, $editMode)
+            .navigationTitle("Apex Signals")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(editMode.isEditing ? "Done" : "Edit") {
+                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showAdd = true } label: { Image(systemName: "plus") }
+                }
+            }
+            .refreshable { await store.refresh() }
+            .navigationDestination(for: ChartRoute.self) { route in
+                ChartScreen(symbol: route.symbol, timeframe: settings.defaultTimeframe, market: settings.marketType)
+            }
+            .sheet(isPresented: $showAdd) {
+                AddSymbolSheet()
+                    .presentationDetents([.medium, .large])
+            }
+        }
+    }
+}
+
+// MARK: - Pulse card
+
+struct MarketPulseCard: View {
+    @Environment(WatchlistStore.self) private var store
+    @Environment(AppSettings.self) private var settings
+    @Environment(MarketDataService.self) private var market
+
+    private var breadth: (up: Int, down: Int) {
+        let top = store.allTickers.prefix(100)
+        let up = top.filter { $0.changePercent >= 0 }.count
+        return (up, top.count - up)
+    }
+
+    var body: some View {
+        @Bindable var settings = settings
+        GlassCard(cornerRadius: 26, padding: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    HStack(spacing: 6) {
+                        LiveDot(isLive: store.isLive)
+                        Text(store.isLive ? "Live" : "Connecting…")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(store.isLive ? Theme.up : Theme.amber)
+                        Text("· \(market.source(for: settings.marketType).displayName)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Market", selection: $settings.marketType) {
+                        ForEach(MarketType.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: 170)
+                }
+
+                if let btc = store.ticker("BTCUSDT") {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Bitcoin").font(.caption).foregroundStyle(.secondary)
+                            Text("$" + Format.price(btc.lastPrice))
+                                .font(.system(size: 34, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .contentTransition(.numericText(value: btc.lastPrice))
+                                .animation(.snappy, value: btc.lastPrice)
+                        }
+                        Spacer()
+                        ChangePill(percent: btc.changePercent)
+                    }
+                }
+
+                if !store.allTickers.isEmpty {
+                    let b = breadth
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("Market breadth · top 100").font(.caption).foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(b.up) ▲  \(b.down) ▼").font(.caption.weight(.semibold)).monospacedDigit()
+                        }
+                        GeometryReader { geo in
+                            let total = max(1, b.up + b.down)
+                            HStack(spacing: 2) {
+                                Capsule().fill(Theme.up.gradient)
+                                    .frame(width: geo.size.width * CGFloat(b.up) / CGFloat(total))
+                                Capsule().fill(Theme.down.gradient)
+                            }
+                        }
+                        .frame(height: 6)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Row
+
+struct WatchRow: View {
+    let symbol: String
+    let ticker: Ticker?
+    let sparkline: [Double]?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            CoinAvatar(base: Symbol.base(of: symbol))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Symbol.base(of: symbol)).font(.headline)
+                Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            if let sparkline, sparkline.count > 1 {
+                Sparkline(values: sparkline, positive: (ticker?.changePercent ?? 0) >= 0)
+                    .frame(width: 70, height: 30)
+            }
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(ticker.map { Format.price($0.lastPrice) } ?? "—")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: ticker?.lastPrice ?? 0))
+                    .animation(.snappy, value: ticker?.lastPrice)
+                if let t = ticker { ChangePill(percent: t.changePercent, compact: true) }
+            }
+            .frame(minWidth: 90, alignment: .trailing)
+        }
+        .padding(12)
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+    }
+}
+
+struct Sparkline: View {
+    let values: [Double]
+    let positive: Bool
+
+    var body: some View {
+        let lo = values.min() ?? 0
+        let hi = values.max() ?? 1
+        let color = positive ? Theme.up : Theme.down
+        Chart {
+            ForEach(Array(values.enumerated()), id: \.offset) { i, v in
+                AreaMark(x: .value("i", i), yStart: .value("lo", lo), yEnd: .value("v", v))
+                    .foregroundStyle(LinearGradient(colors: [color.opacity(0.35), color.opacity(0)],
+                                                    startPoint: .top, endPoint: .bottom))
+                    .interpolationMethod(.catmullRom)
+                LineMark(x: .value("i", i), y: .value("v", v))
+                    .foregroundStyle(color)
+                    .lineStyle(StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                    .interpolationMethod(.catmullRom)
+            }
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis(.hidden)
+        .chartLegend(.hidden)
+        .chartYScale(domain: lo...(hi > lo ? hi : lo + 1))
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Add coin
+
+struct AddSymbolSheet: View {
+    @Environment(WatchlistStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    private var results: [Ticker] {
+        let q = query.trimmingCharacters(in: .whitespaces).uppercased()
+        let list = q.isEmpty ? store.allTickers : store.allTickers.filter { $0.baseAsset.contains(q) }
+        return Array(list.prefix(150))
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(results) { t in
+                Button {
+                    if store.contains(t.symbol) { store.remove(t.symbol) } else { store.add(t.symbol) }
+                } label: {
+                    HStack(spacing: 12) {
+                        CoinAvatar(base: t.baseAsset, size: 32)
+                        VStack(alignment: .leading) {
+                            Text(t.baseAsset).font(.headline).foregroundStyle(.primary)
+                            Text("Vol $" + Format.compact(t.quoteVolume)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(Format.percent(t.changePercent)).font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.change(t.changePercent)).monospacedDigit()
+                        Image(systemName: store.contains(t.symbol) ? "checkmark.circle.fill" : "plus.circle")
+                            .foregroundStyle(store.contains(t.symbol) ? Theme.accent : .secondary)
+                            .font(.title3)
+                    }
+                }
+            }
+            .overlay {
+                if store.allTickers.isEmpty { ProgressView("Loading markets…") }
+            }
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search coin (e.g. PEPE)")
+            .navigationTitle("Add to Watchlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,12 @@
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+build/
+DerivedData/
+Payload/
+*.ipa
+xcodebuild.log
+.build/
+.swiftpm/
+Tests/LinuxCheck/.build/

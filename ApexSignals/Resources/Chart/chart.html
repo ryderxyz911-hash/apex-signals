@@ -1,0 +1,205 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<style>
+  html, body { margin: 0; padding: 0; height: 100%; background: transparent; overflow: hidden;
+               -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+               font-family: -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  #chart { position: absolute; inset: 0; }
+  #legend { position: absolute; top: 8px; left: 10px; z-index: 10; pointer-events: none;
+            font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 16px; }
+  #legend .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #legend .k { opacity: 0.55; margin-right: 2px; }
+  #legend .ema { font-weight: 700; }
+</style>
+<script src="lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+<div id="chart"></div>
+<div id="legend"></div>
+<script>
+(function () {
+  const LW = window.LightweightCharts;
+  const legend = document.getElementById('legend');
+  let chart = null, candle = null, volume = null;
+  const ema = {};
+  let theme = null;
+  let precision = 2;
+  let lastBar = null;
+  let showEMA = true;
+  const emaKeys = ['ema20', 'ema50', 'ema200'];
+  const emaLabels = { ema20: 'EMA20', ema50: 'EMA50', ema200: 'EMA200' };
+  const lastEMA = {};
+
+  function post(msg) {
+    try { window.webkit.messageHandlers.apex.postMessage(msg); } catch (e) {}
+  }
+
+  function fmt(v) {
+    if (v === undefined || v === null || isNaN(v)) return '–';
+    return Number(v).toLocaleString('en-US', { minimumFractionDigits: precision, maximumFractionDigits: precision });
+  }
+
+  function fmtVol(v) {
+    if (!v) return '0';
+    const a = Math.abs(v);
+    if (a >= 1e9) return (v / 1e9).toFixed(2) + 'B';
+    if (a >= 1e6) return (v / 1e6).toFixed(2) + 'M';
+    if (a >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+    return v.toFixed(2);
+  }
+
+  function renderLegend(bar, emaValues) {
+    if (!bar || !theme) { legend.innerHTML = ''; return; }
+    const color = bar.close >= bar.open ? theme.up : theme.down;
+    let html = '<div class="row" style="color:' + theme.text + '">' +
+      '<span><span class="k">O</span><span style="color:' + color + '">' + fmt(bar.open) + '</span></span>' +
+      '<span><span class="k">H</span><span style="color:' + color + '">' + fmt(bar.high) + '</span></span>' +
+      '<span><span class="k">L</span><span style="color:' + color + '">' + fmt(bar.low) + '</span></span>' +
+      '<span><span class="k">C</span><span style="color:' + color + '">' + fmt(bar.close) + '</span></span>' +
+      (bar.volume !== undefined ? '<span><span class="k">V</span>' + fmtVol(bar.volume) + '</span>' : '') +
+      '</div>';
+    if (showEMA) {
+      html += '<div class="row">';
+      emaKeys.forEach(function (k, i) {
+        const v = emaValues ? emaValues[k] : undefined;
+        if (v !== undefined) html += '<span class="ema" style="color:' + theme.ema[i] + '">' + emaLabels[k] + ' ' + fmt(v) + '</span>';
+      });
+      html += '</div>';
+    }
+    legend.innerHTML = html;
+  }
+
+  function createChart() {
+    chart = LW.createChart(document.getElementById('chart'), {
+      autoSize: true,
+      layout: {
+        background: { type: 'solid', color: 'rgba(0,0,0,0)' },
+        textColor: theme.text,
+        fontFamily: '-apple-system, "SF Pro Text", system-ui, sans-serif',
+        fontSize: 11,
+        attributionLogo: false
+      },
+      grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+      crosshair: {
+        mode: LW.CrosshairMode ? LW.CrosshairMode.Normal : 0,
+        vertLine: { color: theme.crosshair, labelBackgroundColor: theme.labelBg },
+        horzLine: { color: theme.crosshair, labelBackgroundColor: theme.labelBg }
+      },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.12, bottom: 0.22 } },
+      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 8, barSpacing: 7 },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
+      kineticScroll: { touch: true, mouse: false }
+    });
+
+    candle = chart.addSeries(LW.CandlestickSeries, {
+      upColor: theme.up, downColor: theme.down,
+      borderUpColor: theme.up, borderDownColor: theme.down,
+      wickUpColor: theme.up, wickDownColor: theme.down,
+      priceLineColor: theme.text, priceLineStyle: 2
+    });
+
+    volume = chart.addSeries(LW.HistogramSeries, {
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'vol',
+      lastValueVisible: false,
+      priceLineVisible: false
+    });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+
+    emaKeys.forEach(function (k, i) {
+      ema[k] = chart.addSeries(LW.LineSeries, {
+        color: theme.ema[i], lineWidth: i === 2 ? 2 : 1,
+        priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false
+      });
+    });
+
+    chart.subscribeCrosshairMove(function (param) {
+      if (!param || !param.time || !param.seriesData) {
+        renderLegend(lastBar, lastEMA);
+        return;
+      }
+      const b = param.seriesData.get(candle);
+      const v = param.seriesData.get(volume);
+      const e = {};
+      emaKeys.forEach(function (k) {
+        const d = param.seriesData.get(ema[k]);
+        if (d && d.value !== undefined) e[k] = d.value;
+      });
+      if (b) renderLegend(Object.assign({}, b, { volume: v ? v.value : undefined }), e);
+    });
+  }
+
+  function applyTheme(t) {
+    theme = t;
+    if (!chart) { createChart(); return; }
+    chart.applyOptions({
+      layout: { textColor: t.text },
+      grid: { vertLines: { color: t.grid }, horzLines: { color: t.grid } },
+      crosshair: { vertLine: { color: t.crosshair, labelBackgroundColor: t.labelBg },
+                   horzLine: { color: t.crosshair, labelBackgroundColor: t.labelBg } }
+    });
+    candle.applyOptions({ upColor: t.up, downColor: t.down, borderUpColor: t.up, borderDownColor: t.down,
+                          wickUpColor: t.up, wickDownColor: t.down, priceLineColor: t.text });
+    emaKeys.forEach(function (k, i) { ema[k].applyOptions({ color: t.ema[i] }); });
+    renderLegend(lastBar, lastEMA);
+  }
+
+  function setPrecision(p) {
+    precision = p;
+    const minMove = Math.pow(10, -p);
+    candle.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: minMove } });
+    emaKeys.forEach(function (k) { ema[k].applyOptions({ priceFormat: { type: 'price', precision: p, minMove: minMove } }); });
+  }
+
+  function toCandle(b) { return { time: b.time, open: b.open, high: b.high, low: b.low, close: b.close }; }
+  function toVolume(b) { return { time: b.time, value: b.volume, color: b.volColor }; }
+
+  function setData(p) {
+    if (!chart) return;
+    setPrecision(p.precision);
+    showEMA = !!p.showEMA;
+    candle.setData(p.bars.map(toCandle));
+    volume.setData(p.bars.map(toVolume));
+    volume.applyOptions({ visible: !!p.showVolume });
+    chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.12, bottom: p.showVolume ? 0.22 : 0.06 } });
+    emaKeys.forEach(function (k) {
+      ema[k].setData(p[k] || []);
+      ema[k].applyOptions({ visible: showEMA });
+      const arr = p[k] || [];
+      if (arr.length) lastEMA[k] = arr[arr.length - 1].value; else delete lastEMA[k];
+    });
+    lastBar = p.bars.length ? p.bars[p.bars.length - 1] : null;
+    const n = p.bars.length;
+    if (n > 0) chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 110), to: n + 6 });
+    renderLegend(lastBar, lastEMA);
+  }
+
+  function update(p) {
+    if (!chart || !p.bar) return;
+    try {
+      candle.update(toCandle(p.bar));
+      volume.update(toVolume(p.bar));
+      emaKeys.forEach(function (k) {
+        if (p[k]) { ema[k].update(p[k]); lastEMA[k] = p[k].value; }
+      });
+      lastBar = p.bar;
+      renderLegend(lastBar, lastEMA);
+    } catch (e) {
+      post({ type: 'needsReload', error: String(e) });
+    }
+  }
+
+  function fit() { if (chart) chart.timeScale().fitContent(); }
+  function scrollToLatest() { if (chart) chart.timeScale().scrollToRealTime(); }
+
+  window.apex = { applyTheme: applyTheme, setData: setData, update: update, fit: fit, scrollToLatest: scrollToLatest };
+  window.addEventListener('error', function (e) { post({ type: 'error', error: String(e.message) }); });
+  post({ type: 'ready', version: LW && LW.version ? LW.version() : 'unknown' });
+})();
+</script>
+</body>
+</html>
