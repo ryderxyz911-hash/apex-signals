@@ -3,7 +3,7 @@
 ## Current Status
 - **Phase 1 (`v0.1.0`)**: Published on GitHub Releases (`ApexSignals.ipa`, compiled on `xcode-27` / Xcode 27.2 / iOS 27.2 SDK).
 - **Phase 2 (`v0.2.0`)**: Published on GitHub Releases (`ApexSignals.ipa`) — futures & sentiment feeds, pure-Swift indicator & SMC engine, 7 Quant experts + Risk Manager veto, multi-timeframe confirmation, SwiftData persistence, paper trading + adaptive rolling-50 weights, chart Entry/SL/TP overlays, live Council/Portfolio/Settings UI.
-- **Phase 3 (`v0.3.0`)**: Complete — unified 4-provider AI Council (`Gemini`, `OpenAI`, `Anthropic Claude`, `OpenRouter`) with live crypto headlines (`CryptoPanic` + CoinDesk/Cointelegraph RSS fallback), manual-only `"Ask the Council"` trigger cached per candle close, mandatory `RiskManager` pass-through, paginated historical candle fetcher & pure-Swift bar-by-bar Backtester inside `PortfolioView`, Per-Expert Stats Detail screen, live Top-50 Quant Setup Scanner with cross-tab `AppRouter` navigation, and Local Notifications + Telegram Bot alerts (`Tests/LinuxCheck --offline` passes 313/313 on Linux, 0 warnings).
+- **Phase 3 (`v0.3.0`)**: Complete — unified 4-provider AI Council (`Gemini`, `OpenAI`, `Anthropic Claude`, `OpenRouter`) with live crypto headlines (`CryptoPanic` + CoinDesk/Cointelegraph RSS fallback), manual-only `"Ask the Council"` trigger cached per candle close, mandatory `RiskManager` pass-through, paginated historical candle fetcher & pure-Swift bar-by-bar Backtester inside `PortfolioView`, Per-Expert Stats Detail screen, live Top-50 Quant Setup Scanner with cross-tab `AppRouter` navigation, and Local Notifications + Telegram Bot alerts (`Tests/LinuxCheck --offline` passes 317/317 on Linux & macOS, 0 warnings).
 - **Next**: Phase 4 (`v0.4.0`) — Discipline Guard (daily loss limit, consecutive-loss tilt lock, cooldown timer, overtrade & SL warnings), Trade Journal (SwiftData + mood-vs-win-rate analytics), and manual-trigger Weekly AI Review.
 
 ---
@@ -33,7 +33,7 @@
 14. **Visual Style:** True-black OLED "pro terminal", **iOS 26+ Liquid Glass** (`glassEffect`, `GlassEffectContainer`, `.buttonStyle(.glass)`), neon green `#00E59B` / red `#FF3B5C`, haptics, confidence gauge, Expert Council breakdown, plus Light/System theme toggle.
 15. **Psychology:** Market sentiment expert + personal Discipline Guard (daily loss limit, tilt lock after 3 consecutive losses, cooldown timer, overtrade/SL warnings) + Trade Journal with mood/reason logging and weekly AI review.
 16. **Auto-Trade Safety:** Both **Semi-auto** (Face ID confirm per trade) and **Guarded full-auto** (Testnet first, trade-only API key verification with withdrawal disabled, leverage cap default 5x, fixed % risk sizing default 1%, SL+TP attached on every order, Discipline Guard kill-switch), switchable in Settings.
-17. **Build & Sideload:** Public GitHub repo + GitHub Actions `xcode-27` runner (macOS 27 + Xcode 27) producing unsigned `ApexSignals.ipa` for **SideStore** on **iOS 27.0.1** (deployment target `iOS 26.0`).
+17. **Build & Sideload:** Public GitHub repo + GitHub Actions `macos-26-intel` runner (macOS 26 + Xcode 26.6, iOS 26.5 SDK) producing unsigned arm64 `ApexSignals.ipa` for **SideStore** on **iOS 26+** (deployment target `iOS 26.0`).
 18. **App Name & ID:** **Apex Signals** (`com.apexsignals.app`).
 
 ---
@@ -41,7 +41,7 @@
 ## Next Milestone: Phase 4 (`v0.4.0`)
 1. Implement `DisciplineGuard` (`ApexSignals/Core/Psychology/DisciplineGuard.swift`), `JournalModels`, SwiftData `JournalEntryRecord`, `PsychologyStore`, and `WeeklyAIReviewService`.
 2. Add Discipline Guard settings, live countdown lock banners across `CouncilView`, `ChartScreen`, and `PortfolioView`, Trade Journal UI + mood-vs-win-rate analytics, and manual Weekly AI Review sheet.
-3. Add deterministic offline tests + SwiftData round-trip tests to `Tests/LinuxCheck`, verify green `xcode-27` CI, and release `v0.4.0`.
+3. Add deterministic offline tests + SwiftData round-trip tests to `Tests/LinuxCheck`, verify green `macos-26-intel` CI, and release `v0.4.0`.
 
 ---
 

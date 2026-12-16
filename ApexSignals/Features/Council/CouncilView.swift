@@ -374,41 +374,63 @@ struct CouncilView: View {
 
     private func applyPendingCouncilRequest() {
         guard let req = router.consumeCouncilRequest() else { return }
+        let hadSynced = didSyncDefaults
         didSyncDefaults = true
         selectedSymbol = req.symbol
-        if let tf = req.timeframe { selectedTimeframe = tf }
-        if let m = req.market { selectedMarket = m }
+        if let tf = req.timeframe {
+            selectedTimeframe = tf
+        } else if !hadSynced {
+            selectedTimeframe = settings.defaultTimeframe
+        }
+        if let m = req.market {
+            selectedMarket = m
+        } else if !hadSynced {
+            selectedMarket = settings.marketType
+        }
     }
 
     /// Strictly Quant-only (NEVER calls `askAICouncil`).
     private func evaluateNow() async {
-        let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
+        let reqSym = selectedSymbol
+        let reqTF = selectedTimeframe
+        let reqMkt = selectedMarket
+        let weights = portfolio.effectiveWeights(symbol: reqSym, timeframe: reqTF)
         if let res = await council.evaluate(
-            symbol: selectedSymbol,
-            timeframe: selectedTimeframe,
-            market: selectedMarket,
+            symbol: reqSym,
+            timeframe: reqTF,
+            market: reqMkt,
             weights: weights
         ) {
+            guard !Task.isCancelled else { return }
             portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
             if res.signal.isActionable {
-                lastAlertResult = await alerts.handleSignal(res.signal)
+                let alertRes = await alerts.handleSignal(res.signal)
+                if selectedSymbol == reqSym && selectedTimeframe == reqTF && selectedMarket == reqMkt {
+                    lastAlertResult = alertRes
+                }
             }
         }
     }
 
     /// Strictly manual trigger from "Ask the Council" button.
     private func askAINow(forceRefresh: Bool) async {
-        let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
+        let reqSym = selectedSymbol
+        let reqTF = selectedTimeframe
+        let reqMkt = selectedMarket
+        let weights = portfolio.effectiveWeights(symbol: reqSym, timeframe: reqTF)
         if let outcome = await council.askAICouncil(
-            symbol: selectedSymbol,
-            timeframe: selectedTimeframe,
-            market: selectedMarket,
+            symbol: reqSym,
+            timeframe: reqTF,
+            market: reqMkt,
             weights: weights,
             forceRefresh: forceRefresh
         ) {
             portfolio.recordSignal(outcome.signal, allowAutoPaperTrade: true)
             if outcome.signal.isActionable {
-                lastAlertResult = await alerts.handleSignal(outcome.signal)
+                let alertRes = await alerts.handleSignal(outcome.signal)
+                if selectedSymbol == reqSym && selectedTimeframe == reqTF && selectedMarket == reqMkt {
+                    lastAlertResult = alertRes
+                }
             }
         }
     }

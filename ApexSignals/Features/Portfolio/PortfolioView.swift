@@ -122,7 +122,7 @@ struct PortfolioView: View {
                 }
 
                 HStack(alignment: .firstTextBaseline) {
-                    Text("$" + Format.price(stats.equity))
+                    Text((stats.equity < 0 ? "-$" : "$") + Format.price(abs(stats.equity)))
                         .font(.largeTitle.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: stats.equity))
@@ -133,7 +133,7 @@ struct PortfolioView: View {
 
                 HStack(spacing: Theme.Spacing.lg) {
                     subStat("Net P&L", (stats.totalPnL >= 0 ? "+$" : "-$") + Format.price(abs(stats.totalPnL)), pnlColor)
-                    subStat("Realized", "$" + Format.price(stats.realizedBalance), .primary)
+                    subStat("Realized", (stats.realizedBalance < 0 ? "-$" : "$") + Format.price(abs(stats.realizedBalance)), .primary)
                     subStat("Risk / Trade", String(format: "%.1f%%", settings.paperRiskPercent), Theme.cyan)
                 }
             }
@@ -242,7 +242,7 @@ struct PortfolioView: View {
                         AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
                         AxisValueLabel {
                             if let v = value.as(Double.self) {
-                                Text("$" + Format.compact(v)).font(.caption2).monospacedDigit()
+                                Text((v < 0 ? "-$" : "$") + Format.compact(abs(v))).font(.caption2).monospacedDigit()
                             }
                         }
                     }

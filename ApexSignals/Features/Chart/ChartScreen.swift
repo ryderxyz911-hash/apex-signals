@@ -51,10 +51,14 @@ struct ChartScreen: View {
                 )
 
                 Button {
-                    if hasAIKey {
+                    if vm.aiOutcome != nil {
+                        showCouncilSheet = true
+                    } else if hasAIKey {
+                        let reqTF = vm.timeframe
+                        let reqMarket = vm.market
                         Task {
                             let outcome = await vm.askAICouncil(forceRefresh: false)
-                            if outcome == nil {
+                            if outcome == nil && vm.timeframe == reqTF && vm.market == reqMarket {
                                 showCouncilSheet = true
                             }
                         }
@@ -79,8 +83,12 @@ struct ChartScreen: View {
                 }
                 .buttonStyle(.glassProminent)
                 .tint(Theme.violet)
-                .disabled(vm.isAskingAI || (hasAIKey && vm.candles.count < 30))
-                .accessibilityLabel(hasAIKey ? "Ask the AI Council for \(Symbol.base(of: symbol))" : "Configure AI Council API key")
+                .disabled(vm.isAskingAI || (vm.aiOutcome == nil && hasAIKey && vm.candles.count < 30))
+                .accessibilityLabel(
+                    vm.aiOutcome != nil
+                        ? "Inspect AI Council verdict for \(Symbol.base(of: symbol))"
+                        : (hasAIKey ? "Ask the AI Council for \(Symbol.base(of: symbol))" : "Configure AI Council API key")
+                )
             }
         }
         .padding(.horizontal, Theme.Spacing.lg)
@@ -450,8 +458,16 @@ struct ChartCouncilSheet: View {
                             onPaperTrade: { portfolio.openPaperTrade(from: signal) },
                             hasOpenPaperTrade: hasOpenPaper
                         )
-                    } else {
+                    } else if vm.isEvaluatingCouncil || vm.isLoading {
                         ProgressView("Running Quant Council…").padding(.top, Theme.Spacing.xxl)
+                    } else if let err = vm.errorMessage ?? council.lastError {
+                        ErrorBanner(message: err) { Task { await vm.refreshCouncil() } }
+                    } else {
+                        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
+                            Label("Waiting for candle history to evaluate the Quant Council.", systemImage: "chart.bar.xaxis")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
                     }
 
                     if let ai = vm.aiOutcome {

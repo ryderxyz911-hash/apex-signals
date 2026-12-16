@@ -499,7 +499,7 @@ private struct BacktestResultsSummary: View {
                         ChangePill(percent: result.netPnLPercent)
                     }
 
-                    Text("Final equity $\(Format.price(result.finalEquity)) · Start $\(Format.price(result.config.startingBalance))")
+                    Text("Final equity \((result.finalEquity < 0 ? "-$" : "$") + Format.price(abs(result.finalEquity))) · Start \((result.config.startingBalance < 0 ? "-$" : "$") + Format.price(abs(result.config.startingBalance)))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -640,13 +640,13 @@ private struct BacktestEquityChartView: View {
                         AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
                         AxisValueLabel {
                             if let v = value.as(Double.self) {
-                                Text("$" + Format.compact(v)).font(.caption2).monospacedDigit()
+                                Text((v < 0 ? "-$" : "$") + Format.compact(abs(v))).font(.caption2).monospacedDigit()
                             }
                         }
                     }
                 }
                 .frame(height: 140)
-                .accessibilityLabel("Backtest equity curve from $\(Format.price(startingBalance)) to $\(Format.price(finalEquity))")
+                .accessibilityLabel("Backtest equity curve from \((startingBalance < 0 ? "-$" : "$") + Format.price(abs(startingBalance))) to \((finalEquity < 0 ? "-$" : "$") + Format.price(abs(finalEquity)))")
             }
         }
     }

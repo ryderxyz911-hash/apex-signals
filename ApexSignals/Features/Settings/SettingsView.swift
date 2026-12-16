@@ -296,6 +296,7 @@ private struct AIProviderConfigSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var keyText: String = ""
+    @State private var savedKeySnapshot: String = ""
     @State private var saveError: String? = nil
     @State private var saveSuccess: Bool = false
     @State private var showDeleteConfirmation: Bool = false
@@ -386,16 +387,24 @@ private struct AIProviderConfigSection: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: saveError)
         .onAppear {
             guard !didLoad else { return }
-            keyText = alerts.secretStore.get(provider.keychainAccount) ?? ""
+            let stored = alerts.secretStore.get(provider.keychainAccount) ?? ""
+            keyText = stored
+            savedKeySnapshot = stored.trimmingCharacters(in: .whitespacesAndNewlines)
             didLoad = true
         }
-        .onChange(of: keyText) { _, _ in
-            saveSuccess = false
+        .onChange(of: keyText) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines) != savedKeySnapshot {
+                saveSuccess = false
+            }
+        }
+        .onDisappear {
+            normalizeModel()
         }
         .confirmationDialog("Delete \(provider.title) API key?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
             Button("Delete Key", role: .destructive) {
                 alerts.secretStore.delete(provider.keychainAccount)
                 keyText = ""
+                savedKeySnapshot = ""
                 saveSuccess = false
                 saveError = nil
                 settings.bumpCredentialsVersion()
@@ -431,6 +440,7 @@ private struct AIProviderConfigSection: View {
         normalizeModel()
         if alerts.secretStore.set(trimmed, for: provider.keychainAccount) {
             keyText = trimmed
+            savedKeySnapshot = trimmed
             saveError = nil
             saveSuccess = true
             settings.bumpCredentialsVersion()
@@ -447,6 +457,7 @@ private struct CryptoPanicTokenSection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var tokenText: String = ""
+    @State private var savedTokenSnapshot: String = ""
     @State private var saveError: String? = nil
     @State private var saveSuccess: Bool = false
     @State private var showDeleteConfirmation: Bool = false
@@ -512,16 +523,21 @@ private struct CryptoPanicTokenSection: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: saveError)
         .onAppear {
             guard !didLoad else { return }
-            tokenText = alerts.secretStore.get(Keychain.Account.cryptoPanicToken) ?? ""
+            let stored = alerts.secretStore.get(Keychain.Account.cryptoPanicToken) ?? ""
+            tokenText = stored
+            savedTokenSnapshot = stored.trimmingCharacters(in: .whitespacesAndNewlines)
             didLoad = true
         }
-        .onChange(of: tokenText) { _, _ in
-            saveSuccess = false
+        .onChange(of: tokenText) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines) != savedTokenSnapshot {
+                saveSuccess = false
+            }
         }
         .confirmationDialog("Delete CryptoPanic API token?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
             Button("Delete Token", role: .destructive) {
                 alerts.secretStore.delete(Keychain.Account.cryptoPanicToken)
                 tokenText = ""
+                savedTokenSnapshot = ""
                 saveSuccess = false
                 saveError = nil
                 settings.bumpCredentialsVersion()
@@ -541,6 +557,7 @@ private struct CryptoPanicTokenSection: View {
         }
         if alerts.secretStore.set(trimmed, for: Keychain.Account.cryptoPanicToken) {
             tokenText = trimmed
+            savedTokenSnapshot = trimmed
             saveError = nil
             saveSuccess = true
             settings.bumpCredentialsVersion()

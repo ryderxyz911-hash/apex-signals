@@ -737,8 +737,9 @@ struct NewsHeadlinesCard: View {
             }
         }
         .padding(Theme.Spacing.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: hasLink ? 44 : nil, alignment: .leading)
         .background(Theme.surfaceElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 

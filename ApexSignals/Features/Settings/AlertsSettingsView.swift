@@ -275,11 +275,15 @@ struct AlertsSettingsView: View {
                 Task { await alerts.requestLocalPermission() }
             }
         }
-        .onChange(of: botToken) { _, _ in
-            saveSuccess = nil
+        .onChange(of: botToken) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines) != savedTokenSnapshot {
+                saveSuccess = nil
+            }
         }
-        .onChange(of: chatId) { _, _ in
-            saveSuccess = nil
+        .onChange(of: chatId) { _, newValue in
+            if newValue.trimmingCharacters(in: .whitespacesAndNewlines) != savedChatIdSnapshot {
+                saveSuccess = nil
+            }
         }
     }
 

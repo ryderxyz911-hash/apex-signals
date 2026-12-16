@@ -27,6 +27,7 @@ final class CouncilRunner {
     private(set) var latestAIOutcomes: [String: AICouncilOutcome] = [:]
     private(set) var aiLoadingKeys: Set<String> = []
     private(set) var aiErrors: [String: String] = [:]
+    @ObservationIgnored private var evaluatingCounts: [String: Int] = [:]
 
     init(market: MarketDataService,
          settings: AppSettings,
@@ -81,8 +82,17 @@ final class CouncilRunner {
                   weights: [Expert: Double] = [:],
                   riskConfig: RiskConfig = .default) async -> CouncilAnalysisResult? {
         let key = Self.cacheKey(symbol: symbol, market: marketType, timeframe: timeframe)
+        evaluatingCounts[key, default: 0] += 1
         isEvaluating.insert(key)
-        defer { isEvaluating.remove(key) }
+        defer {
+            let remaining = (evaluatingCounts[key] ?? 1) - 1
+            if remaining <= 0 {
+                evaluatingCounts.removeValue(forKey: key)
+                isEvaluating.remove(key)
+            } else {
+                evaluatingCounts[key] = remaining
+            }
+        }
 
         let service = self.market
         let htfList = timeframe.confirmationTimeframes
@@ -114,6 +124,7 @@ final class CouncilRunner {
         }()
 
         let (candlesOpt, context, htfConfirmations) = await (primaryTask, contextTask, htfTask)
+        guard !Task.isCancelled else { return nil }
         guard let candles = candlesOpt, candles.count >= 30 else {
             lastError = "Not enough candle history to evaluate \(Symbol.base(of: symbol)) (\(timeframe.label))."
             return nil
@@ -182,6 +193,7 @@ final class CouncilRunner {
         ) {
             resolvedBaseline = computed
         } else {
+            if Task.isCancelled { return nil }
             aiErrors[key] = lastError ?? "Unable to compute Quant baseline for \(Symbol.base(of: symbol))."
             return nil
         }
