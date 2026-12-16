@@ -25,7 +25,7 @@ Native iOS crypto signal app. **Swift 6 + SwiftUI, iOS 26+ (Liquid Glass)**, shi
 | 14 | Style | Dark OLED "pro terminal", Liquid Glass, neon candles, haptics, confidence gauge, Expert Council screen; light theme toggle |
 | 15 | Psychology | Market sentiment expert + personal discipline guard + trade journal with weekly AI review |
 | 16 | Auto-trade safety | Both modes, switchable: **Semi-auto** (confirm each order with Face ID) and **Guarded full-auto** (testnet first, trade-only keys, leverage cap, % risk sizing, SL+TP always attached) |
-| 17 | Build | Private GitHub repo + GitHub Actions macOS runner, which outputs an unsigned `.ipa` |
+| 17 | Build | Public GitHub repo (free unlimited macOS CI) + GitHub Actions `xcode-27` runner (macOS 27, Xcode 27), which outputs an unsigned `.ipa` |
 | 18 | Target | iOS 26+ deployment, SideStore on iOS 27.0.1 |
 | 19 | AI calls | **Manual only**: you tap "Ask the Council" (keeps API costs low) |
 | 20 | Delivery | 5 phases, each producing a working IPA |
@@ -73,7 +73,7 @@ flowchart TD
 - SwiftUI + Observation, SwiftData, Swift Concurrency (`URLSessionWebSocketTask`), Swift Charts, `WKWebView` for Lightweight Charts / TradingView
 - Keychain for secrets, LocalAuthentication (Face ID), UserNotifications, BackgroundTasks (best effort)
 - XcodeGen `project.yml` (so the project can be generated on CI with no `.xcodeproj` merge pain)
-- GitHub Actions: `macos-26` runner → `xcodebuild` with signing disabled → package `Payload/` → `ApexSignals.ipa` uploaded as an artifact/release
+- GitHub Actions: `xcode-27` runner (macOS 27 + Xcode 27, iOS 27 SDK) → `xcodebuild` with signing disabled → package `Payload/` → `ApexSignals.ipa` uploaded as an artifact/release
 
 ## Delivery phases
 1. **Core**: data layer (Binance + Bybit fallback), watchlist, all 3 chart engines, Liquid Glass UI, settings, CI that produces an IPA

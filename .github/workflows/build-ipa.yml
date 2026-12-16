@@ -12,12 +12,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Newest GitHub-hosted Apple image: macOS 27 + Xcode 27 (iOS 27 SDK, latest Liquid Glass).
+    # Deployment target stays iOS 26.0 (see project.yml).
+    runs-on: xcode-27
     timeout-minutes: 40
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select newest Xcode (26+ for Liquid Glass)
+      - name: Select newest stable Xcode (26+ for Liquid Glass)
         run: |
           XCODE=$(ls -d /Applications/Xcode*.app | grep -viE 'beta|release_candidate|_rc' | python3 -c "
           import sys, re
@@ -51,7 +56,12 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             build | tee xcodebuild.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/Build/Products/Release-iphoneos/ApexSignals.app
+          if [ ! -d build/Build/Products/Release-iphoneos/ApexSignals.app ]; then
+            echo "::group::Compiler errors with context"
+            grep -n -B3 -A8 -E "error:|\*\* BUILD FAILED" xcodebuild.log | head -400 || true
+            echo "::endgroup::"
+            exit 1
+          fi
 
       - name: Package IPA
         run: |

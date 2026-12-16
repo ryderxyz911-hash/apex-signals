@@ -1,7 +1,7 @@
 # Apex Signals — Implementation Plan & Handoff
 
 ## Current Status
-- **Phase 1 (Core)** is complete, committed on `main`, and ready to push to GitHub (`ryderxyz911-hash/apex-signals`, private).
+- **Phase 1 (Core)** is complete, committed on `main`, and ready to push to GitHub (`ryderxyz911-hash/apex-signals`, public).
 - **Verified so far:**
   - Foundation-only Core (`Tests/LinuxCheck`) compiles and passes **35/35 checks** against live Binance/OKX REST endpoints and captured live WebSocket frames (Binance, Bybit, OKX).
   - Bundled TradingView Lightweight Charts v5.4.0 (`ApexSignals/Resources/Chart/chart.html`) verified in a real browser with 500 live BTC candles, volume, EMA 20/50/200, OHLC legend, crosshair, and live updates.
@@ -35,15 +35,15 @@
 14. **Visual Style:** True-black OLED "pro terminal", **iOS 26+ Liquid Glass** (`glassEffect`, `GlassEffectContainer`, `.buttonStyle(.glass)`), neon green `#00E59B` / red `#FF3B5C`, haptics, confidence gauge, Expert Council breakdown, plus Light/System theme toggle.
 15. **Psychology:** Market sentiment expert + personal Discipline Guard (daily loss limit, tilt lock after 3 consecutive losses, cooldown timer, overtrade/SL warnings) + Trade Journal with mood/reason logging and weekly AI review.
 16. **Auto-Trade Safety:** Both **Semi-auto** (Face ID confirm per trade) and **Guarded full-auto** (Testnet first, trade-only API key verification with withdrawal disabled, leverage cap default 5x, fixed % risk sizing default 1%, SL+TP attached on every order, Discipline Guard kill-switch), switchable in Settings.
-17. **Build & Sideload:** Private GitHub repo + GitHub Actions `macos-26` runner producing unsigned `ApexSignals.ipa` for **SideStore** on **iOS 27.0.1** (deployment target `iOS 26.0`).
+17. **Build & Sideload:** Public GitHub repo + GitHub Actions `xcode-27` runner (macOS 27 + Xcode 27) producing unsigned `ApexSignals.ipa` for **SideStore** on **iOS 27.0.1** (deployment target `iOS 26.0`).
 18. **App Name & ID:** **Apex Signals** (`com.apexsignals.app`).
 
 ---
 
 ## Immediate Next Step (Finish Phase 1 Release)
-1. Create/connect private GitHub repo `apex-signals` in the Project.
+1. Create/connect public GitHub repo `apex-signals` in the Project.
 2. Push `main` to GitHub.
-3. Monitor `.github/workflows/build-ipa.yml` on `macos-26` via `gh run watch` / `gh run view --log-failed`.
+3. Monitor `.github/workflows/build-ipa.yml` on `xcode-27` via `gh run watch` / `gh run view --log-failed`.
 4. Fix any Xcode 26 / iOS 26 SDK compile issues until `ApexSignals-unsigned-ipa` artifact succeeds.
 5. Tag `v0.1.0` so the unsigned IPA is published on GitHub Releases for SideStore download.
 
