@@ -511,5 +511,19 @@ func runMilestone5PaperAndWeightsTests() async {
         check("ChartPayload signalLevels JSON (Entry/SL/TP1-3)",
               (parsedSig?["visible"] as? Bool) == true && lines.count == 5 && (parsedHidden?["visible"] as? Bool) == false,
               "lines=\(lines.compactMap { $0["title"] as? String })")
+
+        #if canImport(SwiftData)
+        let container = PersistenceController.makeContainer(inMemory: true)
+        let persistedStore = PortfolioStore(settings: settings)
+        persistedStore.attach(modelContext: container.mainContext)
+        _ = persistedStore.recordSignal(longSignal, allowAutoPaperTrade: true)
+        persistedStore.updatePrices(from: ["BTCUSDT": Ticker(symbol: "BTCUSDT", lastPrice: 121, changePercent: 21, high24h: 122, low24h: 98, quoteVolume: 1e9)])
+
+        let reloadedStore = PortfolioStore(settings: settings)
+        reloadedStore.attach(modelContext: container.mainContext)
+        check("SwiftData round-trip persistence (signals, positions, expert samples)",
+              reloadedStore.signalHistory.count == 1 && reloadedStore.closedPositions.count == 1 && !reloadedStore.expertSamples.isEmpty,
+              "signals=\(reloadedStore.signalHistory.count) closed=\(reloadedStore.closedPositions.count) samples=\(reloadedStore.expertSamples.count)")
+        #endif
     }
 }
