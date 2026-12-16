@@ -3,6 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
+let offlineOnly = CommandLine.arguments.contains("--offline")
 var passCount = 0
 var failCount = 0
 
@@ -38,6 +39,9 @@ check("Tradable filter", Symbol.isTradable("BTCUSDT") && !Symbol.isTradable("USD
 check("OKX instId", OKXClient.instId("BTCUSDT", .futures) == "BTC-USDT-SWAP" && OKXClient.symbol(fromInstId: "BTC-USDT-SWAP") == "BTCUSDT")
 check("Confirm TFs 15m", Timeframe.m15.confirmationTimeframes == [.h1, .h4], "\(Timeframe.m15.confirmationTimeframes)")
 check("Confirm TFs 30m", Timeframe.m30.confirmationTimeframes == [.h1, .h4], "\(Timeframe.m30.confirmationTimeframes)")
+
+// Milestone 2: Pure-Swift Indicator & SMC Suite
+runMilestone2IndicatorTests()
 
 // MARK: - Milestone 1: Offline parsers for Binance / Bybit / OKX derivatives & Fear & Greed
 do {
@@ -102,51 +106,59 @@ do {
     check("OKX liquidations parse", oliq != nil && oliq!.events.count == 2 && abs(oliq!.longLiquidatedUSD - 45000) < 1e-3 && abs(oliq!.shortLiquidatedUSD - 90400) < 1e-3 && oliq!.netImbalance > 0.3)
 }
 
-let clients: [ExchangeClient] = [BinanceClient(), BybitClient(), OKXClient()]
-for c in clients {
-    for m in MarketType.allCases {
-        let tag = "\(c.id.displayName) \(m.shortLabel)"
-        do {
-            let candles = try await c.candles(symbol: "BTCUSDT", timeframe: .m15, market: m, limit: 200)
-            let ordered = zip(candles, candles.dropFirst()).allSatisfy { $0.time < $1.time }
-            let sane = candles.allSatisfy { $0.high >= $0.low && $0.high >= $0.bodyHigh && $0.low <= $0.bodyLow }
-            check("\(tag) candles", candles.count >= 150 && ordered && sane, "n=\(candles.count) last=\(candles.last.map { Format.price($0.close) } ?? "-") closedLast=\(candles.last?.isClosed ?? false) prevClosed=\(candles.dropLast().last?.isClosed ?? false)")
-            let gap = zip(candles, candles.dropFirst()).map { $1.time.timeIntervalSince($0.time) }
-            check("\(tag) 15m spacing", gap.allSatisfy { $0 == 900 })
-        } catch { print("SKIP \(tag) candles — \(error.localizedDescription)") ; continue }
-        do {
-            let t = try await c.tickers(market: m)
-            let top = t.sorted { $0.quoteVolume > $1.quoteVolume }.prefix(5)
-            check("\(tag) tickers", t.count > 50, "n=\(t.count) top=\(top.map { "\($0.symbol) \(Format.compact($0.quoteVolume)) \(Format.percent($0.changePercent))" })")
-        } catch { check("\(tag) tickers", false, "\(error)") }
-        do {
-            let ob = try await c.orderBook(symbol: "BTCUSDT", market: m, limit: 20)
-            check("\(tag) orderbook", !ob.bids.isEmpty && !ob.asks.isEmpty && (ob.bestAsk ?? 0) >= (ob.bestBid ?? 0),
-                  "spread=\(String(format: "%.4f%%", ob.spreadPercent ?? 0)) imb=\(String(format: "%+.2f", ob.imbalance()))")
-        } catch { check("\(tag) orderbook", false, "\(error)") }
+if !offlineOnly {
+    let clients: [ExchangeClient] = [BinanceClient(), BybitClient(), OKXClient()]
+    for c in clients {
+        for m in MarketType.allCases {
+            let tag = "\(c.id.displayName) \(m.shortLabel)"
+            do {
+                let candles = try await c.candles(symbol: "BTCUSDT", timeframe: .m15, market: m, limit: 200)
+                let ordered = zip(candles, candles.dropFirst()).allSatisfy { $0.time < $1.time }
+                let sane = candles.allSatisfy { $0.high >= $0.low && $0.high >= $0.bodyHigh && $0.low <= $0.bodyLow }
+                check("\(tag) candles", candles.count >= 150 && ordered && sane, "n=\(candles.count) last=\(candles.last.map { Format.price($0.close) } ?? "-") closedLast=\(candles.last?.isClosed ?? false) prevClosed=\(candles.dropLast().last?.isClosed ?? false)")
+                let gap = zip(candles, candles.dropFirst()).map { $1.time.timeIntervalSince($0.time) }
+                check("\(tag) 15m spacing", gap.allSatisfy { $0 == 900 })
+            } catch { print("SKIP \(tag) candles — \(error.localizedDescription)") ; continue }
+            do {
+                let t = try await c.tickers(market: m)
+                let top = t.sorted { $0.quoteVolume > $1.quoteVolume }.prefix(5)
+                check("\(tag) tickers", t.count > 50, "n=\(t.count) top=\(top.map { "\($0.symbol) \(Format.compact($0.quoteVolume)) \(Format.percent($0.changePercent))" })")
+            } catch { check("\(tag) tickers", false, "\(error)") }
+            do {
+                let ob = try await c.orderBook(symbol: "BTCUSDT", market: m, limit: 20)
+                check("\(tag) orderbook", !ob.bids.isEmpty && !ob.asks.isEmpty && (ob.bestAsk ?? 0) >= (ob.bestBid ?? 0),
+                      "spread=\(String(format: "%.4f%%", ob.spreadPercent ?? 0)) imb=\(String(format: "%+.2f", ob.imbalance()))")
+            } catch { check("\(tag) orderbook", false, "\(error)") }
+        }
     }
-}
 
-// Live Fear & Greed + OKX futures derivatives + MarketDataService auto-fallback context
-do {
-    let fng = try await FearGreedClient.fetch()
-    check("Live Fear & Greed", (0...100).contains(fng.value) && !fng.classification.isEmpty, "\(fng.value) (\(fng.classification))")
-} catch {
-    check("Live Fear & Greed", false, "\(error)")
-}
+    // Live Fear & Greed + OKX futures derivatives + live IndicatorBundle
+    do {
+        let fng = try await FearGreedClient.fetch()
+        check("Live Fear & Greed", (0...100).contains(fng.value) && !fng.classification.isEmpty, "\(fng.value) (\(fng.classification))")
+    } catch {
+        check("Live Fear & Greed", false, "\(error)")
+    }
 
-do {
-    let okx = OKXClient()
-    let fr = try await okx.fundingRate(symbol: "BTCUSDT")
-    check("Live OKX funding", abs(fr.rate) < 0.1, String(format: "%.5f%% (ann %.1f%%)", fr.ratePercent, fr.annualizedPercent))
-    let oi = try await okx.openInterest(symbol: "BTCUSDT")
-    check("Live OKX open interest", oi.openInterestUSD > 1_000_000, "$\(Format.compact(oi.openInterestUSD)) chg24h=\(oi.change24hPercent.map { Format.percent($0) } ?? "n/a")")
-    let ls = try await okx.longShortRatio(symbol: "BTCUSDT")
-    check("Live OKX L/S ratio", ls.ratio > 0 && abs((ls.longRatio + ls.shortRatio) - 1.0) < 1e-6, String(format: "ratio=%.2f (L %.1f%% / S %.1f%%)", ls.ratio, ls.longPercent, ls.shortPercent))
-    let liq = try await okx.recentLiquidations(symbol: "BTCUSDT")
-    check("Live OKX liquidations", !liq.events.isEmpty && liq.totalUSD > 0, "n=\(liq.events.count) long=$\(Format.compact(liq.longLiquidatedUSD)) short=$\(Format.compact(liq.shortLiquidatedUSD))")
-} catch {
-    check("Live OKX futures feeds", false, "\(error)")
+    do {
+        let okx = OKXClient()
+        let fr = try await okx.fundingRate(symbol: "BTCUSDT")
+        check("Live OKX funding", abs(fr.rate) < 0.1, String(format: "%.5f%% (ann %.1f%%)", fr.ratePercent, fr.annualizedPercent))
+        let oi = try await okx.openInterest(symbol: "BTCUSDT")
+        check("Live OKX open interest", oi.openInterestUSD > 1_000_000, "$\(Format.compact(oi.openInterestUSD)) chg24h=\(oi.change24hPercent.map { Format.percent($0) } ?? "n/a")")
+        let ls = try await okx.longShortRatio(symbol: "BTCUSDT")
+        check("Live OKX L/S ratio", ls.ratio > 0 && abs((ls.longRatio + ls.shortRatio) - 1.0) < 1e-6, String(format: "ratio=%.2f (L %.1f%% / S %.1f%%)", ls.ratio, ls.longPercent, ls.shortPercent))
+        let liq = try await okx.recentLiquidations(symbol: "BTCUSDT")
+        check("Live OKX liquidations", !liq.events.isEmpty && liq.totalUSD > 0, "n=\(liq.events.count) long=$\(Format.compact(liq.longLiquidatedUSD)) short=$\(Format.compact(liq.shortLiquidatedUSD))")
+
+        let liveCandles = try await okx.candles(symbol: "BTCUSDT", timeframe: .h1, market: .futures, limit: 250)
+        let bundle = IndicatorBundle.compute(from: liveCandles)
+        check("Live IndicatorBundle (BTC 1h)",
+              bundle.lastEMA200 != nil && bundle.lastRSI != nil && bundle.lastMACD != nil && bundle.lastADX != nil && bundle.lastSupertrend != nil && bundle.lastBollinger != nil && bundle.lastVWAP != nil,
+              "RSI=\(String(format: "%.1f", bundle.lastRSI ?? 0)) ADX=\(String(format: "%.1f", bundle.lastADX?.adx ?? 0)) ATR=\(Format.price(bundle.lastATR ?? 0)) swings=\(bundle.swings.count) S/R=\(bundle.srZones.count)")
+    } catch {
+        check("Live OKX futures feeds", false, "\(error)")
+    }
 }
 
 // WebSocket parsers against real captured frames (Linux Foundation has no WebSocket support).
@@ -202,7 +214,7 @@ await MainActor.run {
 }
 
 // Async MarketContext fallback integration test
-do {
+if !offlineOnly {
     let defaults = UserDefaults(suiteName: "apex-ctx-\(UUID().uuidString)")!
     let settings = await MainActor.run { AppSettings(defaults: defaults) }
     let market = await MainActor.run { MarketDataService(settings: settings) }

@@ -36,6 +36,11 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
+      - name: Run core unit tests (offline)
+        run: |
+          cd Tests/LinuxCheck
+          swift run LinuxCheck --offline
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
