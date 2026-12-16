@@ -4,26 +4,23 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 
 > **Not financial advice.** No indicator, expert system or AI predicts markets reliably. Apex Signals is built to *measure* every signal (paper trading, per-expert win rates, backtests) so you trust only what the numbers prove.
 
-## Status: Phase 1 (Core)
+## Status: Phase 2 (Quant Council & Paper Trading)
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Live Binance/Bybit data (+ OKX fallback), watchlist, 3 chart engines, Liquid Glass UI, settings, IPA CI | ✅ |
-| 2 | Quant Council (7 experts + Risk veto), multi-timeframe, adaptive weights, paper trading + stats | ⏳ |
+| 2 | Quant Council (7 experts + Risk veto), multi-timeframe, adaptive weights, paper trading + stats, chart overlays | ✅ |
 | 3 | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ⏳ |
 | 4 | Discipline guard, trade journal, weekly AI review | ⏳ |
 | 5 | Auto-trading: testnet → semi-auto (Face ID) → guarded full-auto | ⏳ |
 
-### Phase 1 features
-- **Markets**: live watchlist over WebSockets, 24h sparklines, market breadth, Spot/Perp switch, add/search/reorder coins
-- **Chart**: switchable engines:
-  - **Pro**: TradingView Lightweight Charts v5, bundled in the app so it works offline. Pinch zoom, pan, crosshair, OHLC legend, volume, EMA 20/50/200
-  - **Native**: Swift Charts candlesticks with an auto-fitting Y axis, pinch zoom and selection
-  - **TradingView**: the official TradingView widget (needs internet)
-- 11 timeframes (1m to 1W), live candle streaming with automatic gap re-sync, landscape full screen
-- **Scanner**: top-50 USDT pairs by volume, gainers, losers or volatility
-- **Council**: Quant/AI mode switch and per-expert toggles (the engine arrives in Phase 2)
-- **Settings**: exchange plus automatic fallback, chart engine, theme, haptics, AI provider keys (Keychain)
+### Phase 1 & 2 features
+- **Markets**: live watchlist over WebSockets, 24h sparklines, live Quant Council signal badges, market breadth, Spot/Perp switch, add/search/reorder coins
+- **Chart**: switchable engines (**Pro** bundled Lightweight Charts v5, **Native** Swift Charts, **TradingView** widget), 11 timeframes (1m–1W), EMA 20/50/200, volume, live **Entry / SL / TP1–TP3** signal overlays, and interactive Council breakdown sheet
+- **Quant Council**: full pure-Swift indicator & SMC engine (EMA/SMA/RMA, RSI, MACD, Stoch RSI, ATR, ADX, Supertrend, Bollinger/Keltner Squeeze, VWAP, OBV, CVD, S/R, BOS/CHoCH, Order Blocks, FVGs, liquidity sweeps, candlestick patterns, RSI divergences), 7 Quant experts + **Risk Manager veto** (R:R ≥ 1.5, ADX chop filter, HTF conflict check), multi-timeframe confirmation across the next 2 higher timeframes, and live futures sentiment feeds (order book imbalance, funding rate, open interest, L/S ratio, liquidations, Fear & Greed)
+- **Portfolio & Adaptive Weights**: SwiftData-persisted automatic paper trading (fixed % risk sizing, 40%/35%/25% partial TPs with breakeven/trailing SL), live equity curve, win rate, profit factor, max drawdown, rolling 50-signal per-expert leaderboard (filterable by coin & TF), and adaptive weighting + manual override sliders in Settings
+- **Scanner**: top-50 USDT pairs by volume, gainers, losers or volatility (Quant setup ranking arrives in Phase 3)
+- **Settings**: exchange + automatic fallback, chart engine & overlays, theme, haptics, expert toggles & weight sliders, paper trading config, AI provider keys (Keychain)
 
 ### Data sources & fallback
 Primary exchange (Binance or Bybit) → the other one → OKX. For Binance spot, the app also tries Binance's public mirror `data-api.binance.vision`. Binance blocks US IPs and Bybit blocks some regions; the fallback handles this automatically.

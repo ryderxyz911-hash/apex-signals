@@ -18,6 +18,7 @@ final class WatchlistStore {
     private(set) var lastRefresh: Date?
 
     @ObservationIgnored private var streamTask: Task<Void, Never>?
+    @ObservationIgnored var onTickersUpdated: (([String: Ticker]) -> Void)?
 
     init(market: MarketDataService, settings: AppSettings) {
         self.market = market
@@ -63,6 +64,7 @@ final class WatchlistStore {
             allTickers = all.sorted { $0.quoteVolume > $1.quoteVolume }
             errorMessage = nil
             lastRefresh = Date()
+            onTickersUpdated?(tickers)
         } catch {
             if !(error is CancellationError) { errorMessage = error.localizedDescription }
         }
@@ -110,6 +112,9 @@ final class WatchlistStore {
         if let price = u.lastPrice, var line = sparklines[u.symbol], !line.isEmpty {
             line[line.count - 1] = price
             sparklines[u.symbol] = line
+        }
+        if u.lastPrice != nil {
+            onTickersUpdated?(tickers)
         }
     }
 

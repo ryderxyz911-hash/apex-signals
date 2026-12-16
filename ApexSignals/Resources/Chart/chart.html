@@ -32,6 +32,35 @@
   const emaKeys = ['ema20', 'ema50', 'ema200'];
   const emaLabels = { ema20: 'EMA20', ema50: 'EMA50', ema200: 'EMA200' };
   const lastEMA = {};
+  let signalPriceLines = [];
+
+  function clearSignalLines() {
+    if (!candle) return;
+    signalPriceLines.forEach(function (line) {
+      try { candle.removePriceLine(line); } catch (e) {}
+    });
+    signalPriceLines = [];
+  }
+
+  function setSignalLevels(p) {
+    if (!chart || !candle) return;
+    clearSignalLines();
+    if (!p || !p.visible || !Array.isArray(p.lines)) return;
+    p.lines.forEach(function (item) {
+      if (typeof item.price !== 'number' || !isFinite(item.price)) return;
+      try {
+        const line = candle.createPriceLine({
+          price: item.price,
+          color: item.color || '#22D3EE',
+          lineWidth: item.lineWidth || 1,
+          lineStyle: item.lineStyle !== undefined ? item.lineStyle : 2,
+          axisLabelVisible: true,
+          title: item.title || ''
+        });
+        signalPriceLines.push(line);
+      } catch (e) {}
+    });
+  }
 
   function post(msg) {
     try { window.webkit.messageHandlers.apex.postMessage(msg); } catch (e) {}
@@ -196,7 +225,14 @@
   function fit() { if (chart) chart.timeScale().fitContent(); }
   function scrollToLatest() { if (chart) chart.timeScale().scrollToRealTime(); }
 
-  window.apex = { applyTheme: applyTheme, setData: setData, update: update, fit: fit, scrollToLatest: scrollToLatest };
+  window.apex = {
+    applyTheme: applyTheme,
+    setData: setData,
+    update: update,
+    setSignalLevels: setSignalLevels,
+    fit: fit,
+    scrollToLatest: scrollToLatest
+  };
   window.addEventListener('error', function (e) { post({ type: 'error', error: String(e.message) }); });
   post({ type: 'ready', version: LW && LW.version ? LW.version() : 'unknown' });
 })();

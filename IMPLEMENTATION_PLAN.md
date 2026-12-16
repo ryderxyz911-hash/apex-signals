@@ -1,12 +1,9 @@
 # Apex Signals — Implementation Plan & Handoff
 
 ## Current Status
-- **Phase 1 (Core)** is complete, committed on `main`, and ready to push to GitHub (`ryderxyz911-hash/apex-signals`, public).
-- **Verified so far:**
-  - Foundation-only Core (`Tests/LinuxCheck`) compiles and passes **35/35 checks** against live Binance/OKX REST endpoints and captured live WebSocket frames (Binance, Bybit, OKX).
-  - Bundled TradingView Lightweight Charts v5.4.0 (`ApexSignals/Resources/Chart/chart.html`) verified in a real browser with 500 live BTC candles, volume, EMA 20/50/200, OHLC legend, crosshair, and live updates.
-  - Full SwiftUI/iOS 26 code reviewed line-by-line for Xcode 26 / Liquid Glass / Swift Charts API correctness.
-- **Not yet done:** First real macOS Xcode 26 compilation via GitHub Actions (`build-ipa.yml`). Push to GitHub, watch Actions, fix any Xcode 26 SDK compiler quirks if they appear, and verify `ApexSignals.ipa` is produced.
+- **Phase 1 (`v0.1.0`)**: Published on GitHub Releases (`ApexSignals.ipa`, compiled on `xcode-27` / Xcode 27.2 / iOS 27.2 SDK).
+- **Phase 2 (`v0.2.0`)**: Complete — futures & sentiment feeds, pure-Swift indicator & SMC engine, 7 Quant experts + Risk Manager veto, multi-timeframe confirmation, SwiftData persistence, paper trading + adaptive rolling-50 weights, chart Entry/SL/TP overlays, live Council/Portfolio/Settings UI (`Tests/LinuxCheck` passes 109/109 checks).
+- **Next**: Phase 3 (`v0.3.0`) — AI Council ("Ask the Council"), historical backtester, Top-50 Quant setup scanner, and local + Telegram Bot alerts.
 
 ---
 

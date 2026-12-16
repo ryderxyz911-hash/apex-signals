@@ -3,6 +3,9 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MarketDataService.self) private var market
+    @Environment(PortfolioStore.self) private var portfolio
+
+    private let balanceChoices: [Double] = [1_000, 5_000, 10_000, 25_000, 100_000]
 
     var body: some View {
         @Bindable var settings = settings
@@ -15,8 +18,9 @@ struct SettingsView: View {
                     NavigationLink {
                         ExpertsSettingsView()
                     } label: {
-                        LabeledContent("Experts", value: "\(settings.enabledExperts.count) of \(Expert.allCases.count)")
+                        LabeledContent("Experts & Weights", value: "\(settings.enabledExperts.count) of \(Expert.allCases.count)")
                     }
+                    Toggle("Adaptive weights (last 50)", isOn: $settings.useAdaptiveWeights)
                 } header: {
                     Text("Signal engine")
                 } footer: {
@@ -58,6 +62,7 @@ struct SettingsView: View {
                     Picker("Engine", selection: $settings.chartEngine) {
                         ForEach(ChartEngine.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
                     }
+                    Toggle("Signal lines (Entry / SL / TP)", isOn: $settings.showSignalOverlay)
                     Toggle("EMA 20 / 50 / 200", isOn: $settings.showEMA)
                     Toggle("Volume", isOn: $settings.showVolume)
                 }
@@ -71,6 +76,18 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Auto paper trade signals", isOn: $settings.autoPaperTrade)
+                    Stepper(value: $settings.paperRiskPercent, in: 0.5...5.0, step: 0.5) {
+                        LabeledContent("Risk per trade", value: String(format: "%.1f%%", settings.paperRiskPercent))
+                    }
+                    Picker("Starting balance", selection: $settings.paperStartingBalance) {
+                        ForEach(balanceChoices, id: \.self) { val in
+                            Text("$" + Format.compact(val)).tag(val)
+                        }
+                    }
+                    .onChange(of: settings.paperStartingBalance) { _, _ in
+                        portfolio.recomputeStats()
+                    }
                     Toggle(isOn: $settings.autoTradingEnabled) {
                         HStack {
                             Text("Real auto-trading")
@@ -81,7 +98,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Trading")
                 } footer: {
-                    Text("Paper trading arrives in Phase 2. Real trading arrives in Phase 5 with testnet first, Face ID confirmation, trade-only API keys, leverage caps and fixed % risk per trade.")
+                    Text("Paper trades size positions by fixed % risk (capped at 5× equity) and bank 40%/35%/25% at TP1/TP2/TP3 with breakeven trailing stops. Real auto-trading arrives in Phase 5.")
                 }
 
                 Section("About") {
@@ -101,16 +118,41 @@ struct SettingsView: View {
 
 struct ExpertsSettingsView: View {
     @Environment(AppSettings.self) private var settings
+    @Environment(PortfolioStore.self) private var portfolio
 
     var body: some View {
+        @Bindable var settings = settings
+        let weights = portfolio.effectiveWeights()
         Form {
             Section {
-                ForEach(Expert.allCases) { expert in
+                Toggle("Adaptive weighting (rolling 50)", isOn: $settings.useAdaptiveWeights)
+                Button("Reset manual sliders to 1.0×") {
+                    settings.resetManualWeights()
+                }
+                .foregroundStyle(Theme.cyan)
+            } footer: {
+                Text(settings.useAdaptiveWeights
+                     ? "Effective weight = adaptive win-rate multiplier (0.25×–2.0×) × your manual slider."
+                     : "Adaptive weighting is off. Council votes use your manual slider multipliers directly.")
+            }
+
+            ForEach(Expert.allCases) { expert in
+                let stat = AdaptiveWeightEngine.stats(for: expert, samples: portfolio.expertSamples)
+                let eff = weights[expert] ?? 1.0
+                Section {
                     Toggle(isOn: Binding(get: { settings.isEnabled(expert) },
                                          set: { settings.setExpert(expert, enabled: $0) })) {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(expert.name)
+                                HStack(spacing: 6) {
+                                    Text(expert.name)
+                                    if expert.hasVeto {
+                                        Text("VETO").font(.caption2.weight(.heavy)).foregroundStyle(Theme.amber)
+                                    }
+                                    if expert.aiOnly {
+                                        Text("AI").font(.caption2.weight(.heavy)).foregroundStyle(Theme.violet)
+                                    }
+                                }
                                 Text(expert.inputs).font(.caption).foregroundStyle(.secondary)
                             }
                         } icon: {
@@ -118,14 +160,43 @@ struct ExpertsSettingsView: View {
                         }
                     }
                     .tint(Theme.accent)
+
+                    if !expert.hasVeto {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("Manual multiplier")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(String(format: "%.1f×", settings.manualWeight(for: expert)))
+                                    .font(.caption.weight(.bold)).monospacedDigit()
+                            }
+                            Slider(value: Binding(
+                                get: { settings.manualWeight(for: expert) },
+                                set: { settings.setManualWeight($0, for: expert) }
+                            ), in: 0.0...2.0, step: 0.1)
+                            .tint(Theme.accent)
+
+                            HStack {
+                                if let wr = stat.rawWinRate {
+                                    Text(String(format: "Tracked WR %.0f%% (%d) · Adaptive %.2f×", wr * 100, stat.sampleCount, stat.multiplier))
+                                        .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                                } else {
+                                    Text("Adaptive 1.00× (no closed signals yet)")
+                                        .font(.caption2).foregroundStyle(.tertiary)
+                                }
+                                Spacer()
+                                Text(String(format: "Effective %.2f×", eff))
+                                    .font(.caption2.weight(.bold)).foregroundStyle(Theme.cyan).monospacedDigit()
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
                 }
-            } footer: {
-                Text("Turn experts on or off to compare their results. Vote weights adapt automatically to each expert's tracked win rate, and you'll get manual override sliders in Phase 2.")
             }
         }
         .scrollContentBackground(.hidden)
         .background(AppBackground())
-        .navigationTitle("Experts")
+        .navigationTitle("Experts & Weights")
     }
 }
 
@@ -199,7 +270,7 @@ struct DisclaimerView: View {
                         .font(.headline).foregroundStyle(Theme.amber)
                     Text("Apex Signals is a decision-support tool. No indicator, expert system, or AI can predict markets reliably. Signals can and will be wrong.")
                     Text("Crypto, and leveraged perpetual futures in particular, can lose you more than you expect, very quickly. Only trade money you can afford to lose. Always use a stop-loss.")
-                    Text("Judge each expert by its tracked results (paper trading and backtests, Phase 2+), not by its confidence score.")
+                    Text("Judge each expert by its tracked results (paper trading and backtests), not by its confidence score.")
                 }
                 .font(.subheadline)
             }

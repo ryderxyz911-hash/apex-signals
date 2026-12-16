@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// Drives one chart screen: initial history, live candle updates, overlays.
+/// Drives one chart screen: initial history, live candle updates, overlays, and live Quant Council signal.
 @MainActor
 @Observable
 final class ChartViewModel {
@@ -17,12 +17,22 @@ final class ChartViewModel {
     private(set) var isLoading = false
     private(set) var isLive = false
     private(set) var errorMessage: String?
+
+    private(set) var signal: CouncilSignal?
+    private(set) var context: MarketContext?
+    private(set) var isEvaluatingCouncil = false
+
     /// Increments on every full history load; chart engines redraw everything.
     private(set) var revision = 0
     /// Increments on every live update; chart engines patch the last bar.
     private(set) var liveTick = 0
+    /// Increments whenever signal levels change; chart engines redraw Entry/SL/TP lines.
+    private(set) var signalRevision = 0
 
     @ObservationIgnored private var service: MarketDataService?
+    @ObservationIgnored private var council: CouncilRunner?
+    @ObservationIgnored private var portfolio: PortfolioStore?
+    @ObservationIgnored private var councilTask: Task<Void, Never>?
 
     init(symbol: String, timeframe: Timeframe, market: MarketType) {
         self.symbol = symbol
@@ -30,8 +40,15 @@ final class ChartViewModel {
         self.market = market
     }
 
-    func attach(_ service: MarketDataService) {
+    func attach(_ service: MarketDataService, council: CouncilRunner? = nil, portfolio: PortfolioStore? = nil) {
         self.service = service
+        self.council = council
+        self.portfolio = portfolio
+        if let cached = council?.cachedResult(symbol: symbol, market: market, timeframe: timeframe) {
+            self.signal = cached.signal
+            self.context = cached.context
+            self.signalRevision += 1
+        }
     }
 
     var last: Candle? { candles.last }
@@ -43,10 +60,37 @@ final class ChartViewModel {
                            ema200: ema200.last ?? nil, rsi: rsi.last ?? nil)
     }
 
-    /// Loads history, then streams live candles until the calling task is cancelled.
-    /// Reconnects (and re-syncs history) automatically. Use from `.task(id:)`.
+    /// Actionable trade plan to plot on the chart (or an active open paper position's plan on this pair/TF).
+    var displayedPlan: TradePlan? {
+        if let sig = signal, sig.isActionable, let plan = sig.tradePlan {
+            return plan
+        }
+        if let open = portfolio?.openPositions.first(where: {
+            $0.symbol == symbol && $0.market == market && $0.timeframe == timeframe
+        }) {
+            let risk = max(abs(open.entryPrice - open.activeStopLoss), open.entryPrice * 0.0001)
+            return TradePlan(
+                side: open.side,
+                entry: open.entryPrice,
+                stopLoss: open.activeStopLoss,
+                tp1: open.tp1,
+                tp2: open.tp2,
+                tp3: open.tp3,
+                atr: risk / 1.5,
+                riskDistancePercent: risk / open.entryPrice * 100,
+                riskRewardTP1: abs(open.tp1 - open.entryPrice) / risk,
+                riskRewardTP2: abs(open.tp2 - open.entryPrice) / risk,
+                riskRewardTP3: abs(open.tp3 - open.entryPrice) / risk,
+                spotNote: nil
+            )
+        }
+        return nil
+    }
+
+    /// Loads history, evaluates the Quant Council, then streams live candles until cancelled.
     func run() async {
         guard let service else { return }
+        councilTask?.cancel()
         isLoading = true
         errorMessage = nil
         var attempt = 0
@@ -59,6 +103,8 @@ final class ChartViewModel {
                 revision += 1
                 errorMessage = nil
                 isLoading = false
+
+                scheduleCouncilEvaluation()
 
                 for try await live in service.candleStream(symbol: symbol, timeframe: timeframe, market: market) {
                     if !isLive { isLive = true }
@@ -76,13 +122,45 @@ final class ChartViewModel {
             let delay = min(30.0, pow(2.0, Double(min(attempt, 5))))
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
         }
+        councilTask?.cancel()
         isLive = false
+    }
+
+    func refreshCouncil() async {
+        await evaluateCouncil()
+    }
+
+    private func scheduleCouncilEvaluation() {
+        councilTask?.cancel()
+        councilTask = Task { [weak self] in
+            await self?.evaluateCouncil()
+        }
+    }
+
+    private func evaluateCouncil() async {
+        guard let council, candles.count >= 30 else { return }
+        isEvaluatingCouncil = true
+        defer { isEvaluatingCouncil = false }
+        let weights = portfolio?.effectiveWeights(symbol: symbol, timeframe: timeframe) ?? [:]
+        if let result = await council.evaluate(
+            symbol: symbol,
+            timeframe: timeframe,
+            market: market,
+            primaryCandles: candles,
+            weights: weights
+        ) {
+            signal = result.signal
+            context = result.context
+            portfolio?.recordSignal(result.signal, allowAutoPaperTrade: true)
+            signalRevision += 1
+        }
     }
 
     /// Returns false when the stream skipped candles and history must be reloaded.
     @discardableResult
     func apply(_ c: Candle) -> Bool {
         guard let lastCandle = candles.last else { return true }
+        var rolledNewBar = false
         if c.time == lastCandle.time {
             candles[candles.count - 1] = c
         } else if c.time > lastCandle.time {
@@ -91,10 +169,13 @@ final class ChartViewModel {
             closedPrev.isClosed = true
             candles[candles.count - 1] = closedPrev
             candles.append(c)
+            rolledNewBar = true
             if candles.count > 1000 {
                 candles.removeFirst(candles.count - 1000)
                 recompute()
                 revision += 1
+                portfolio?.updateWithCandle(c, symbol: symbol, market: market)
+                scheduleCouncilEvaluation()
                 return true
             }
         } else {
@@ -102,6 +183,10 @@ final class ChartViewModel {
         }
         recompute()
         liveTick += 1
+        portfolio?.updateWithCandle(c, symbol: symbol, market: market)
+        if rolledNewBar {
+            scheduleCouncilEvaluation()
+        }
         return true
     }
 

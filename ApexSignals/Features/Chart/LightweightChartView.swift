@@ -7,8 +7,10 @@ struct LightweightChartView: UIViewRepresentable {
     /// Passed explicitly so SwiftUI re-runs `updateUIView` on every change.
     let revision: Int
     let liveTick: Int
+    let signalRevision: Int
     let showEMA: Bool
     let showVolume: Bool
+    let showSignalOverlay: Bool
     let isDark: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -37,7 +39,13 @@ struct LightweightChartView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {
         let c = context.coordinator
         c.vm = vm
-        c.wanted = .init(revision: revision, liveTick: liveTick, showEMA: showEMA, showVolume: showVolume, isDark: isDark)
+        c.wanted = .init(revision: revision,
+                         liveTick: liveTick,
+                         signalRevision: signalRevision,
+                         showEMA: showEMA,
+                         showVolume: showVolume,
+                         showSignalOverlay: showSignalOverlay,
+                         isDark: isDark)
         c.render()
     }
 
@@ -50,8 +58,10 @@ struct LightweightChartView: UIViewRepresentable {
         struct State: Equatable {
             var revision: Int
             var liveTick: Int
+            var signalRevision: Int
             var showEMA: Bool
             var showVolume: Bool
+            var showSignalOverlay: Bool
             var isDark: Bool
         }
 
@@ -125,6 +135,12 @@ struct LightweightChartView: UIViewRepresentable {
                     ema200: vm.ema200.last ?? nil, precision: vm.pricePrecision,
                     upVolume: Theme.upVolumeHex, downVolume: Theme.downVolumeHex)
                 script += "apex.update(\(payload));"
+            }
+            if needsFull || drawn?.signalRevision != wanted.signalRevision || drawn?.showSignalOverlay != wanted.showSignalOverlay {
+                let sigPayload = ChartPayload.signalLevels(vm.displayedPlan,
+                                                           precision: vm.pricePrecision,
+                                                           visible: wanted.showSignalOverlay)
+                script += "apex.setSignalLevels(\(sigPayload));"
             }
             drawn = wanted
             if !script.isEmpty { web.evaluateJavaScript(script, completionHandler: nil) }

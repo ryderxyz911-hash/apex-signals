@@ -1,17 +1,34 @@
 import SwiftUI
+import SwiftData
 
 @main
 struct ApexSignalsApp: App {
+    private let modelContainer: ModelContainer
     @State private var settings: AppSettings
     @State private var market: MarketDataService
     @State private var watchlist: WatchlistStore
+    @State private var council: CouncilRunner
+    @State private var portfolio: PortfolioStore
 
     init() {
+        let container = PersistenceController.makeContainer()
         let settings = AppSettings()
         let market = MarketDataService(settings: settings)
+        let watchlist = WatchlistStore(market: market, settings: settings)
+        let council = CouncilRunner(market: market, settings: settings)
+        let portfolio = PortfolioStore(settings: settings)
+        portfolio.attach(modelContext: container.mainContext)
+
+        watchlist.onTickersUpdated = { [weak portfolio] tickers in
+            portfolio?.updatePrices(from: tickers)
+        }
+
+        self.modelContainer = container
         _settings = State(initialValue: settings)
         _market = State(initialValue: market)
-        _watchlist = State(initialValue: WatchlistStore(market: market, settings: settings))
+        _watchlist = State(initialValue: watchlist)
+        _council = State(initialValue: council)
+        _portfolio = State(initialValue: portfolio)
     }
 
     var body: some Scene {
@@ -20,7 +37,10 @@ struct ApexSignalsApp: App {
                 .environment(settings)
                 .environment(market)
                 .environment(watchlist)
+                .environment(council)
+                .environment(portfolio)
         }
+        .modelContainer(modelContainer)
     }
 }
 

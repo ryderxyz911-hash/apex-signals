@@ -9,6 +9,8 @@ struct NativeCandleChart: View {
     let ema200: [Double?]
     let showEMA: Bool
     let showVolume: Bool
+    let showSignalOverlay: Bool
+    let tradePlan: TradePlan?
     let precision: Int
 
     private static let maxBars = 300
@@ -37,6 +39,24 @@ struct NativeCandleChart: View {
         }
     }
 
+    private func computeYDomain(for window: [Bar]) -> ClosedRange<Double> {
+        var minLow = window.map(\.candle.low).min() ?? 0
+        var maxHigh = window.map(\.candle.high).max() ?? 1
+        let baseSpan = max(maxHigh - minLow, maxHigh * 0.002)
+        if showSignalOverlay, let plan = tradePlan {
+            // Gently include SL and TP1 (plus TP2/TP3 if nearby) without squashing candles.
+            let nearBound = baseSpan * 1.6
+            for level in [plan.stopLoss, plan.entry, plan.tp1, plan.tp2, plan.tp3] {
+                if level >= minLow - nearBound && level <= maxHigh + nearBound {
+                    minLow = min(minLow, level)
+                    maxHigh = max(maxHigh, level)
+                }
+            }
+        }
+        let pad = max((maxHigh - minLow) * 0.08, maxHigh * 0.0005)
+        return (minLow - pad)...(maxHigh + pad)
+    }
+
     var body: some View {
         let bars = self.bars
         let count = Int(visibleCount)
@@ -44,10 +64,7 @@ struct NativeCandleChart: View {
         let lastId = bars.last?.id ?? 0
         let window = bars.filter { $0.id >= scrollX && $0.id <= scrollX + count }
             .nonEmpty ?? Array(bars.suffix(count))
-        let minLow = window.map(\.candle.low).min() ?? 0
-        let maxHigh = window.map(\.candle.high).max() ?? 1
-        let pad = max((maxHigh - minLow) * 0.08, maxHigh * 0.0005)
-        let yDomain = (minLow - pad)...(maxHigh + pad)
+        let yDomain = computeYDomain(for: window)
         let maxVol = window.map(\.candle.volume).max() ?? 1
         // Volume drawn in the bottom 18 % of the price range.
         let volScale = (yDomain.upperBound - yDomain.lowerBound) * 0.18 / max(maxVol, 1e-12)
@@ -82,6 +99,13 @@ struct NativeCandleChart: View {
                     emaLine(bars.compactMap { b in b.e20.map { (b.id, $0) } }, name: "EMA20", color: Theme.amber)
                     emaLine(bars.compactMap { b in b.e50.map { (b.id, $0) } }, name: "EMA50", color: Theme.cyan)
                     emaLine(bars.compactMap { b in b.e200.map { (b.id, $0) } }, name: "EMA200", color: Color(hex: 0xA78BFA))
+                }
+                if showSignalOverlay, let plan = tradePlan {
+                    signalLine(label: "\(plan.side.label)", price: plan.entry, color: Theme.cyan, dashed: true, domain: yDomain)
+                    signalLine(label: "SL", price: plan.stopLoss, color: Theme.down, dashed: false, domain: yDomain)
+                    signalLine(label: "TP1", price: plan.tp1, color: Theme.up, dashed: true, domain: yDomain)
+                    signalLine(label: "TP2", price: plan.tp2, color: Theme.up, dashed: true, domain: yDomain)
+                    signalLine(label: "TP3", price: plan.tp3, color: Theme.up, dashed: false, domain: yDomain)
                 }
                 if let selectedBar {
                     RuleMark(x: .value("Index", selectedBar.id))
@@ -167,6 +191,23 @@ struct NativeCandleChart: View {
                 .foregroundStyle(color)
                 .lineStyle(StrokeStyle(lineWidth: name == "EMA200" ? 2 : 1.2))
                 .interpolationMethod(.monotone)
+        }
+    }
+
+    @ChartContentBuilder
+    private func signalLine(label: String, price: Double, color: Color, dashed: Bool, domain: ClosedRange<Double>) -> some ChartContent {
+        if domain.contains(price) {
+            RuleMark(y: .value(label, price))
+                .foregroundStyle(color.opacity(0.85))
+                .lineStyle(StrokeStyle(lineWidth: dashed ? 1.2 : 1.6, dash: dashed ? [5, 4] : []))
+                .annotation(position: .leading, alignment: .center, spacing: 2) {
+                    Text("\(label) \(Format.price(price))")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 4).padding(.vertical, 1.5)
+                        .background(color.opacity(0.92), in: .capsule)
+                        .foregroundStyle(.black)
+                }
         }
     }
 

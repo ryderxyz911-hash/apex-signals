@@ -5,8 +5,11 @@ struct MarketsView: View {
     @Environment(WatchlistStore.self) private var store
     @Environment(AppSettings.self) private var settings
     @Environment(MarketDataService.self) private var market
+    @Environment(CouncilRunner.self) private var council
+    @Environment(PortfolioStore.self) private var portfolio
     @State private var showAdd = false
     @State private var editMode: EditMode = .inactive
+    @State private var isScanningWatchlist = false
 
     var body: some View {
         NavigationStack {
@@ -25,7 +28,10 @@ struct MarketsView: View {
                 Section {
                     ForEach(store.symbols, id: \.self) { symbol in
                         NavigationLink(value: ChartRoute(symbol: symbol)) {
-                            WatchRow(symbol: symbol, ticker: store.ticker(symbol), sparkline: store.sparklines[symbol])
+                            WatchRow(symbol: symbol,
+                                     ticker: store.ticker(symbol),
+                                     sparkline: store.sparklines[symbol],
+                                     signal: council.latestSignal(for: symbol))
                         }
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .contextMenu {
@@ -42,7 +48,21 @@ struct MarketsView: View {
                     HStack {
                         Text("Watchlist").font(.headline).foregroundStyle(.primary)
                         Spacer()
-                        Text("\(store.symbols.count) coins").font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            Task { await scanWatchlist() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if isScanningWatchlist {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "bolt.horizontal.circle")
+                                }
+                                Text(isScanningWatchlist ? "Scanning…" : "Scan Signals")
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.accent)
+                        }
+                        .disabled(isScanningWatchlist)
                     }
                     .textCase(nil)
                 }
@@ -62,13 +82,34 @@ struct MarketsView: View {
                     Button { showAdd = true } label: { Image(systemName: "plus") }
                 }
             }
-            .refreshable { await store.refresh() }
+            .refreshable {
+                await store.refresh()
+                await scanWatchlist()
+            }
+            .task(id: "\(settings.marketType.rawValue)-\(settings.defaultTimeframe.rawValue)") {
+                await scanWatchlist()
+            }
             .navigationDestination(for: ChartRoute.self) { route in
                 ChartScreen(symbol: route.symbol, timeframe: settings.defaultTimeframe, market: settings.marketType)
             }
             .sheet(isPresented: $showAdd) {
                 AddSymbolSheet()
                     .presentationDetents([.medium, .large])
+            }
+        }
+    }
+
+    private func scanWatchlist() async {
+        guard !isScanningWatchlist else { return }
+        isScanningWatchlist = true
+        defer { isScanningWatchlist = false }
+        let tf = settings.defaultTimeframe
+        let m = settings.marketType
+        for sym in store.symbols {
+            if Task.isCancelled { break }
+            let weights = portfolio.effectiveWeights(symbol: sym, timeframe: tf)
+            if let res = await council.evaluate(symbol: sym, timeframe: tf, market: m, weights: weights) {
+                portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
             }
         }
     }
@@ -153,19 +194,25 @@ struct WatchRow: View {
     let symbol: String
     let ticker: Ticker?
     let sparkline: [Double]?
+    let signal: CouncilSignal?
 
     var body: some View {
         HStack(spacing: 12) {
             CoinAvatar(base: Symbol.base(of: symbol))
             VStack(alignment: .leading, spacing: 3) {
-                Text(Symbol.base(of: symbol)).font(.headline)
+                HStack(spacing: 6) {
+                    Text(Symbol.base(of: symbol)).font(.headline)
+                    if let signal {
+                        SignalBadgePill(signal: signal, compact: true)
+                    }
+                }
                 Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
             if let sparkline, sparkline.count > 1 {
                 Sparkline(values: sparkline, positive: (ticker?.changePercent ?? 0) >= 0)
-                    .frame(width: 70, height: 30)
+                    .frame(width: 64, height: 30)
             }
             VStack(alignment: .trailing, spacing: 4) {
                 Text(ticker.map { Format.price($0.lastPrice) } ?? "—")
@@ -175,7 +222,7 @@ struct WatchRow: View {
                     .animation(.snappy, value: ticker?.lastPrice)
                 if let t = ticker { ChangePill(percent: t.changePercent, compact: true) }
             }
-            .frame(minWidth: 90, alignment: .trailing)
+            .frame(minWidth: 86, alignment: .trailing)
         }
         .padding(12)
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))

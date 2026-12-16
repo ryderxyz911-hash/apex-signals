@@ -1,17 +1,21 @@
 import SwiftUI
 import UIKit
 
-/// Full chart screen: live price header, timeframe chips, switchable chart engine, trend strip.
+/// Full chart screen: live price header, timeframe chips, switchable chart engine with Entry/SL/TP overlays,
+/// and interactive Quant Council signal strip.
 struct ChartScreen: View {
     let symbol: String
 
     @Environment(MarketDataService.self) private var market
     @Environment(AppSettings.self) private var settings
     @Environment(WatchlistStore.self) private var store
+    @Environment(CouncilRunner.self) private var council
+    @Environment(PortfolioStore.self) private var portfolio
     @Environment(\.colorScheme) private var scheme
     @State private var vm: ChartViewModel
     @State private var engineOverride: ChartEngine?
     @State private var showFullScreen = false
+    @State private var showCouncilSheet = false
 
     init(symbol: String, timeframe: Timeframe, market: MarketType) {
         self.symbol = symbol
@@ -28,7 +32,13 @@ struct ChartScreen: View {
                         source: vm.source, market: vm.market)
             TimeframeBar(selection: $vm.timeframe)
             chartCard
-            TrendStrip(trend: vm.trend, timeframe: vm.timeframe)
+            CouncilSignalStrip(
+                trend: vm.trend,
+                signal: vm.signal,
+                isEvaluating: vm.isEvaluatingCouncil,
+                timeframe: vm.timeframe,
+                onTap: { showCouncilSheet = true }
+            )
         }
         .padding(.horizontal)
         .padding(.bottom, 8)
@@ -37,7 +47,7 @@ struct ChartScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarItems }
         .task(id: "\(vm.timeframe.rawValue)-\(vm.market.rawValue)") {
-            vm.attach(market)
+            vm.attach(market, council: council, portfolio: portfolio)
             await vm.run()
         }
         .onChange(of: settings.marketType) { _, newValue in vm.market = newValue }
@@ -46,6 +56,10 @@ struct ChartScreen: View {
         .fullScreenCover(isPresented: $showFullScreen) {
             FullScreenChart(vm: vm, engine: engine)
                 .environment(settings)
+        }
+        .sheet(isPresented: $showCouncilSheet) {
+            ChartCouncilSheet(vm: vm)
+                .presentationDetents([.medium, .large])
         }
     }
 
@@ -58,6 +72,19 @@ struct ChartScreen: View {
                         Label(e.title, systemImage: e.icon).tag(e)
                     }
                 }
+                Divider()
+                Toggle("Signal Lines (Entry / SL / TP)", isOn: Binding(
+                    get: { settings.showSignalOverlay },
+                    set: { settings.showSignalOverlay = $0 }
+                ))
+                Toggle("EMA 20 / 50 / 200", isOn: Binding(
+                    get: { settings.showEMA },
+                    set: { settings.showEMA = $0 }
+                ))
+                Toggle("Volume", isOn: Binding(
+                    get: { settings.showVolume },
+                    set: { settings.showVolume = $0 }
+                ))
             } label: {
                 Image(systemName: engine.icon)
             }
@@ -107,11 +134,24 @@ struct ChartEngineView: View {
     var body: some View {
         switch engine {
         case .lightweight:
-            LightweightChartView(vm: vm, revision: vm.revision, liveTick: vm.liveTick,
-                                 showEMA: settings.showEMA, showVolume: settings.showVolume, isDark: isDark)
+            LightweightChartView(vm: vm,
+                                 revision: vm.revision,
+                                 liveTick: vm.liveTick,
+                                 signalRevision: vm.signalRevision,
+                                 showEMA: settings.showEMA,
+                                 showVolume: settings.showVolume,
+                                 showSignalOverlay: settings.showSignalOverlay,
+                                 isDark: isDark)
         case .native:
-            NativeCandleChart(candles: vm.candles, ema20: vm.ema20, ema50: vm.ema50, ema200: vm.ema200,
-                              showEMA: settings.showEMA, showVolume: settings.showVolume, precision: vm.pricePrecision)
+            NativeCandleChart(candles: vm.candles,
+                              ema20: vm.ema20,
+                              ema50: vm.ema50,
+                              ema200: vm.ema200,
+                              showEMA: settings.showEMA,
+                              showVolume: settings.showVolume,
+                              showSignalOverlay: settings.showSignalOverlay,
+                              tradePlan: vm.displayedPlan,
+                              precision: vm.pricePrecision)
         case .tradingView:
             TradingViewWidgetView(symbol: vm.symbol, exchange: settings.primaryExchange, market: vm.market,
                                   timeframe: vm.timeframe, isDark: isDark)
@@ -227,32 +267,72 @@ struct GlassChipStyle: ButtonStyle {
     }
 }
 
-// MARK: - Trend strip (factual read, not a signal)
+// MARK: - Live Council Signal Strip
 
-struct TrendStrip: View {
+struct CouncilSignalStrip: View {
     let trend: TrendSnapshot
+    let signal: CouncilSignal?
+    let isEvaluating: Bool
     let timeframe: Timeframe
+    let onTap: () -> Void
 
     var body: some View {
-        GlassCard(cornerRadius: 22, padding: 12) {
-            HStack(spacing: 10) {
-                pill("EMA20", trend.vsEMA20)
-                pill("EMA50", trend.vsEMA50)
-                pill("EMA200", trend.vsEMA200)
-                Spacer(minLength: 4)
-                if let rsi = trend.rsi {
-                    VStack(alignment: .trailing, spacing: 0) {
-                        Text("RSI").font(.caption2).foregroundStyle(.secondary)
-                        Text(String(format: "%.0f", rsi))
-                            .font(.subheadline.weight(.bold)).monospacedDigit()
-                            .foregroundStyle(rsi >= 70 ? Theme.down : rsi <= 30 ? Theme.up : .primary)
+        Button(action: onTap) {
+            GlassCard(cornerRadius: 22, tint: signal.flatMap { $0.side == .neutral && !$0.isVetoed ? nil : $0.accentColor }, padding: 12) {
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        if let signal {
+                            SignalBadgePill(signal: signal, compact: false)
+                            ForEach(signal.htfConfirmations) { htf in
+                                HTFChip(alignment: htf)
+                            }
+                        } else if isEvaluating {
+                            ProgressView().controlSize(.mini)
+                            Text("Evaluating Quant Council…")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        } else {
+                            pill("EMA20", trend.vsEMA20)
+                            pill("EMA50", trend.vsEMA50)
+                        }
+                        Spacer(minLength: 4)
+                        if let rsi = trend.rsi {
+                            Text("RSI \(String(format: "%.0f", rsi))")
+                                .font(.caption.weight(.bold)).monospacedDigit()
+                                .foregroundStyle(rsi >= 70 ? Theme.down : rsi <= 30 ? Theme.up : .secondary)
+                        }
+                        Image(systemName: "chevron.up")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if let plan = signal?.tradePlan, signal?.isActionable == true {
+                        HStack(spacing: 10) {
+                            miniLevel("E", plan.entry, Theme.cyan)
+                            miniLevel("SL", plan.stopLoss, Theme.down)
+                            miniLevel("TP1", plan.tp1, Theme.up)
+                            Spacer(minLength: 0)
+                            Text(String(format: "%.1fR", plan.riskRewardTP1))
+                                .font(.caption2.weight(.heavy)).monospacedDigit()
+                                .foregroundStyle(Theme.up)
+                        }
+                    } else if let veto = signal?.vetoReasons.first {
+                        HStack(spacing: 6) {
+                            Image(systemName: "shield.slash.fill").font(.caption2).foregroundStyle(Theme.amber)
+                            Text(veto).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text("Council").font(.caption2).foregroundStyle(.secondary)
-                    Text("Phase 2").font(.caption.weight(.bold)).foregroundStyle(Theme.violet)
-                }
             }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func miniLevel(_ k: String, _ v: Double, _ color: Color) -> some View {
+        HStack(spacing: 3) {
+            Text(k).font(.caption2.weight(.bold)).foregroundStyle(color)
+            Text(Format.price(v)).font(.caption2.weight(.semibold)).monospacedDigit()
         }
     }
 
@@ -266,6 +346,79 @@ struct TrendStrip: View {
         .foregroundStyle(color)
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(color.opacity(0.14), in: .capsule)
+    }
+}
+
+// MARK: - Chart Council Breakdown Sheet
+
+struct ChartCouncilSheet: View {
+    let vm: ChartViewModel
+    @Environment(AppSettings.self) private var settings
+    @Environment(PortfolioStore.self) private var portfolio
+    @Environment(\.dismiss) private var dismiss
+
+    private var hasOpenPaper: Bool {
+        portfolio.openPositions.contains {
+            $0.symbol == vm.symbol && $0.market == vm.market && $0.timeframe == vm.timeframe
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 14) {
+                    if let signal = vm.signal {
+                        ConfidenceGaugeCard(
+                            signal: signal,
+                            isEvaluating: vm.isEvaluatingCouncil,
+                            onPaperTrade: { portfolio.openPaperTrade(from: signal) },
+                            hasOpenPaperTrade: hasOpenPaper
+                        )
+                    } else {
+                        ProgressView("Running Quant Council…").padding(.top, 30)
+                    }
+
+                    if let context = vm.context {
+                        MarketContextStrip(context: context)
+                    }
+
+                    if let signal = vm.signal {
+                        let weights = portfolio.effectiveWeights(symbol: vm.symbol, timeframe: vm.timeframe)
+                        ForEach(signal.votes) { vote in
+                            let stat = AdaptiveWeightEngine.stats(
+                                for: vote.expert,
+                                symbol: vm.symbol,
+                                timeframe: vm.timeframe,
+                                samples: portfolio.expertSamples
+                            )
+                            ExpandableExpertVoteCard(
+                                expert: vote.expert,
+                                vote: vote,
+                                stat: stat,
+                                effectiveWeight: weights[vote.expert] ?? 1.0,
+                                isOn: .constant(settings.isEnabled(vote.expert)),
+                                mode: settings.signalMode,
+                                showToggle: false
+                            )
+                        }
+                    }
+                }
+                .padding()
+            }
+            .background(AppBackground())
+            .navigationTitle("\(Symbol.base(of: vm.symbol)) · \(vm.timeframe.label) Council")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { Task { await vm.refreshCouncil() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }
 

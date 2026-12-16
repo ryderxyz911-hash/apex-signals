@@ -501,5 +501,15 @@ func runMilestone5PaperAndWeightsTests() async {
                 && !store.expertSamples.isEmpty
                 && store.leaderboard(symbol: "BTCUSDT", timeframe: .m15).first?.expert == .trend,
               "eq=$\(String(format: "%.2f", store.stats.equity)) wr=\(store.stats.winRatePercent ?? 0)% samples=\(store.expertSamples.count)")
+
+        // Verify ChartPayload signal overlay JSON
+        let sigJSON = ChartPayload.signalLevels(longPlan, precision: 2, visible: true)
+        let parsedSig = (try? JSONSerialization.jsonObject(with: Data(sigJSON.utf8))) as? [String: Any]
+        let lines = parsedSig?["lines"] as? [[String: Any]] ?? []
+        let hiddenJSON = ChartPayload.signalLevels(longPlan, precision: 2, visible: false)
+        let parsedHidden = (try? JSONSerialization.jsonObject(with: Data(hiddenJSON.utf8))) as? [String: Any]
+        check("ChartPayload signalLevels JSON (Entry/SL/TP1-3)",
+              (parsedSig?["visible"] as? Bool) == true && lines.count == 5 && (parsedHidden?["visible"] as? Bool) == false,
+              "lines=\(lines.compactMap { $0["title"] as? String })")
     }
 }
