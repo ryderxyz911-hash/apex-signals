@@ -318,10 +318,7 @@ struct DisciplineSettingsView: View {
     }
 
     private func commitUSDLimit() {
-        let trimmed = usdLimitText
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "$", with: "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = usdLimitText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         if trimmed.isEmpty {
             usdLimitError = nil
