@@ -6,6 +6,7 @@ import Charts
 struct PortfolioView: View {
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
     @Environment(AppSettings.self) private var settings
     @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -65,6 +66,13 @@ struct PortfolioView: View {
                         onLockExpired: refreshDiscipline,
                         onOpenSettings: { router.openSettings() }
                     )
+
+                    if trading.executionMode != .paper {
+                        AutoTradingStatusControl(
+                            compact: false,
+                            onOpenSettings: { router.openSettings() }
+                        )
+                    }
 
                     accountHeroCard
 
@@ -136,14 +144,43 @@ struct PortfolioView: View {
             .sheet(item: $activeSheet) { sheet in
                 sheetDestination(for: sheet)
             }
+            .refreshable {
+                if trading.executionMode != .paper,
+                   trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment) {
+                    await trading.refreshPositions()
+                }
+                refreshDiscipline()
+            }
             .onAppear {
                 refreshDiscipline()
+                if trading.executionMode != .paper,
+                   trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment),
+                   trading.livePositions.isEmpty,
+                   !trading.isRefreshingPositions {
+                    Task { await trading.refreshPositions() }
+                }
             }
             .onChange(of: portfolio.positions) { _, _ in
                 refreshDiscipline()
             }
             .onChange(of: psychology.config) { _, _ in
                 refreshDiscipline()
+            }
+            .onChange(of: trading.receipts) { _, _ in
+                refreshDiscipline()
+            }
+            .onChange(of: trading.closedOutcomes) { _, _ in
+                refreshDiscipline()
+            }
+            .onChange(of: trading.livePositions) { _, _ in
+                refreshDiscipline()
+            }
+            .onChange(of: trading.executionMode) { _, newMode in
+                refreshDiscipline()
+                if newMode != .paper,
+                   trading.hasCredentials(exchange: trading.selectedExchange, environment: newMode.environment) {
+                    Task { await trading.refreshPositions() }
+                }
             }
             .navigationDestination(for: ChartRoute.self) { route in
                 ChartScreen(
@@ -180,7 +217,7 @@ struct PortfolioView: View {
     }
 
     private func refreshDiscipline() {
-        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
     }
 
     // MARK: - Hero Balance Card (Content Layer)
@@ -193,6 +230,7 @@ struct PortfolioView: View {
                 HStack {
                     HStack(spacing: Theme.Spacing.sm) {
                         Text("Paper account").font(.headline)
+                        ExecutionModeBadge(environment: .paper, compact: true)
                         Text(settings.autoPaperTrade ? "AUTO" : "MANUAL")
                             .font(.caption2.weight(.heavy))
                             .foregroundStyle(settings.autoPaperTrade ? Theme.up : Theme.amber)
@@ -354,6 +392,8 @@ struct PortfolioView: View {
 
     @ViewBuilder
     private var positionsSection: some View {
+        LiveExecutionSection(showEmergencyControl: false)
+
         if portfolio.openPositions.isEmpty && portfolio.closedPositions.isEmpty {
             SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
@@ -365,7 +405,7 @@ struct PortfolioView: View {
             }
         } else {
             if !portfolio.openPositions.isEmpty {
-                SectionHeader(title: "Open positions", icon: "flame.fill", trailing: "\(portfolio.openPositions.count)")
+                SectionHeader(title: "Open paper positions", icon: "flame.fill", trailing: "\(portfolio.openPositions.count)")
                     .padding(.horizontal, Theme.Spacing.xs)
                 ForEach(portfolio.openPositions) { pos in
                     let linkedEntry = psychology.entry(forPositionID: pos.id)
@@ -563,7 +603,7 @@ struct PaperPositionCard: View {
                 HStack(spacing: Theme.Spacing.md) {
                     CoinAvatar(base: Symbol.base(of: position.symbol), size: 36)
                     VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                        HStack(spacing: Theme.Spacing.sm) {
+                        HStack(spacing: Theme.Spacing.xs) {
                             Text(Symbol.base(of: position.symbol)).font(.subheadline.weight(.bold))
                             Text(position.side.label)
                                 .font(.caption2.weight(.heavy))
@@ -571,6 +611,7 @@ struct PaperPositionCard: View {
                                 .padding(.horizontal, Theme.Spacing.sm)
                                 .padding(.vertical, 2)
                                 .background(position.side.color, in: .capsule)
+                            ExecutionModeBadge(environment: .paper, compact: true)
                             Text(position.timeframe.label)
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
@@ -1101,15 +1142,19 @@ private struct EditStopLossSheet: View {
 }
 
 #Preview("Portfolio") {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.portfolio") ?? .standard)
+    let ud = UserDefaults(suiteName: "preview.portfolio") ?? .standard
+    let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
     let council = CouncilRunner(market: market, settings: settings)
     let portfolio = PortfolioStore(settings: settings)
     let backtest = BacktestStore(market: market, settings: settings)
-    let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore())
+    let keyStore = InMemorySecretStore()
+    let psychology = PsychologyStore(settings: settings, secretStore: keyStore, defaults: ud)
+    let trading = TradingCoordinator(settings: settings, secretStore: keyStore, defaults: ud)
+    let dispatcher = AutoTradeSignalDispatcher()
     let router = AppRouter()
-    let alerts = AlertService(settings: settings)
+    let alerts = AlertService(settings: settings, secretStore: keyStore)
     PortfolioView()
         .environment(settings)
         .environment(market)
@@ -1118,6 +1163,8 @@ private struct EditStopLossSheet: View {
         .environment(portfolio)
         .environment(backtest)
         .environment(psychology)
+        .environment(trading)
+        .environment(dispatcher)
         .environment(router)
         .environment(alerts)
         .preferredColorScheme(.dark)

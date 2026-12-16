@@ -13,12 +13,27 @@ struct ChartScreen: View {
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(AlertService.self) private var alerts
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
+    @Environment(AutoTradeSignalDispatcher.self) private var autoTradeDispatcher
     @Environment(AppRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
     @State private var vm: ChartViewModel
     @State private var engineOverride: ChartEngine?
     @State private var showFullScreen = false
-    @State private var showCouncilSheet = false
+    @State private var activeSheet: ChartSheet? = nil
+    @State private var pendingOrderConfirmation: CouncilSignal? = nil
+
+    private enum ChartSheet: Identifiable {
+        case council
+        case orderConfirmation(CouncilSignal)
+
+        var id: String {
+            switch self {
+            case .council: return "council"
+            case .orderConfirmation(let signal): return "order-\(signal.id.uuidString)"
+            }
+        }
+    }
 
     init(symbol: String, timeframe: Timeframe, market: MarketType) {
         self.symbol = symbol
@@ -27,6 +42,21 @@ struct ChartScreen: View {
 
     private var engine: ChartEngine { engineOverride ?? settings.chartEngine }
     private var ticker: Ticker? { store.ticker(symbol) }
+
+    private var actionableSemiAutoSignal: CouncilSignal? {
+        guard trading.executionMode.isSemiAuto,
+              let sig = vm.signal,
+              sig.isActionable,
+              !(sig.market == .spot && sig.side == .short) else {
+            return nil
+        }
+        return sig
+    }
+
+    private var hasProminentTradingControl: Bool {
+        (trading.executionMode.isFullAuto && !trading.isEmergencyPaused)
+            || actionableSemiAutoSignal != nil
+    }
 
     private var hasAIKey: Bool {
         _ = settings.credentialsVersion
@@ -46,6 +76,17 @@ struct ChartScreen: View {
                     onLockExpired: refreshDiscipline
                 )
             }
+            if trading.executionMode != .paper {
+                AutoTradingStatusControl(
+                    compact: true,
+                    semiAutoActionTitle: actionableSemiAutoSignal.map {
+                        "Execute \(trading.executionMode.badgeText) \($0.side.label)"
+                    },
+                    onSemiAutoAction: actionableSemiAutoSignal.map { sig in
+                        { activeSheet = .orderConfirmation(sig) }
+                    }
+                )
+            }
             TimeframeBar(selection: $vm.timeframe)
             chartCard
             HStack(spacing: Theme.Spacing.sm) {
@@ -55,48 +96,10 @@ struct ChartScreen: View {
                     aiOutcome: vm.aiOutcome,
                     isEvaluating: vm.isEvaluatingCouncil || vm.isAskingAI,
                     timeframe: vm.timeframe,
-                    onTap: { showCouncilSheet = true }
+                    onTap: { activeSheet = .council }
                 )
 
-                Button {
-                    if vm.aiOutcome != nil {
-                        showCouncilSheet = true
-                    } else if hasAIKey {
-                        let reqTF = vm.timeframe
-                        let reqMarket = vm.market
-                        Task {
-                            let outcome = await vm.askAICouncil(forceRefresh: false)
-                            if outcome == nil && vm.timeframe == reqTF && vm.market == reqMarket {
-                                showCouncilSheet = true
-                            }
-                        }
-                    } else {
-                        showCouncilSheet = true
-                    }
-                } label: {
-                    Group {
-                        if vm.isAskingAI {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            VStack(spacing: 2) {
-                                Image(systemName: "sparkles")
-                                    .font(.subheadline.weight(.bold))
-                                Text(vm.aiOutcome != nil ? "AI" : "Ask AI")
-                                    .font(.caption2.weight(.heavy))
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .frame(minWidth: 52, minHeight: 56)
-                }
-                .buttonStyle(.glassProminent)
-                .tint(Theme.violet)
-                .disabled(vm.isAskingAI || (vm.aiOutcome == nil && hasAIKey && vm.candles.count < 30))
-                .accessibilityLabel(
-                    vm.aiOutcome != nil
-                        ? "Inspect AI Council verdict for \(Symbol.base(of: symbol))"
-                        : (hasAIKey ? "Ask the AI Council for \(Symbol.base(of: symbol))" : "Configure AI Council API key")
-                )
+                askAIChartButton
             }
         }
         .padding(.horizontal, Theme.Spacing.lg)
@@ -107,7 +110,22 @@ struct ChartScreen: View {
         .toolbar { toolbarItems }
         .task(id: "\(vm.timeframe.rawValue)-\(vm.market.rawValue)") {
             refreshDiscipline()
-            vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
+            vm.attach(
+                market,
+                council: council,
+                portfolio: portfolio,
+                alerts: alerts,
+                shouldAutoPaperTrade: { trading.executionMode == .paper },
+                onFreshSignal: { freshSignal in
+                    await autoTradeDispatcher.evaluateIfFullAuto(
+                        signal: freshSignal,
+                        trading: trading,
+                        portfolio: portfolio,
+                        psychology: psychology,
+                        settings: settings
+                    )
+                }
+            )
             await vm.run()
         }
         .onChange(of: settings.marketType) { _, newValue in vm.market = newValue }
@@ -117,14 +135,77 @@ struct ChartScreen: View {
             FullScreenChart(vm: vm, engine: engine)
                 .environment(settings)
         }
-        .sheet(isPresented: $showCouncilSheet) {
-            ChartCouncilSheet(vm: vm)
+        .sheet(item: $activeSheet, onDismiss: handleSheetDismissed) { sheet in
+            switch sheet {
+            case .council:
+                ChartCouncilSheet(vm: vm) { sig in
+                    pendingOrderConfirmation = sig
+                    activeSheet = nil
+                }
                 .presentationDetents([.medium, .large])
+            case .orderConfirmation(let sig):
+                OrderConfirmationSheet(signal: sig)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var askAIChartButton: some View {
+        let btn = Button {
+            if vm.aiOutcome != nil {
+                activeSheet = .council
+            } else if hasAIKey {
+                let reqTF = vm.timeframe
+                let reqMarket = vm.market
+                Task {
+                    let outcome = await vm.askAICouncil(forceRefresh: false)
+                    if outcome == nil && vm.timeframe == reqTF && vm.market == reqMarket {
+                        activeSheet = .council
+                    }
+                }
+            } else {
+                activeSheet = .council
+            }
+        } label: {
+            Group {
+                if vm.isAskingAI {
+                    ProgressView().controlSize(.small)
+                } else {
+                    VStack(spacing: 2) {
+                        Image(systemName: "sparkles")
+                            .font(.subheadline.weight(.bold))
+                        Text(vm.aiOutcome != nil ? "AI" : "Ask AI")
+                            .font(.caption2.weight(.heavy))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .frame(minWidth: 52, minHeight: 56)
+        }
+        .disabled(vm.isAskingAI || (vm.aiOutcome == nil && hasAIKey && vm.candles.count < 30))
+        .accessibilityLabel(
+            vm.aiOutcome != nil
+                ? "Inspect AI Council verdict for \(Symbol.base(of: symbol))"
+                : (hasAIKey ? "Ask the AI Council for \(Symbol.base(of: symbol))" : "Configure AI Council API key")
+        )
+
+        if hasProminentTradingControl {
+            btn.buttonStyle(.glass)
+        } else {
+            btn.buttonStyle(.glassProminent)
+                .tint(Theme.violet)
+        }
+    }
+
+    private func handleSheetDismissed() {
+        if let nextSignal = pendingOrderConfirmation {
+            pendingOrderConfirmation = nil
+            activeSheet = .orderConfirmation(nextSignal)
         }
     }
 
     private func refreshDiscipline() {
-        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
     }
 
     @ToolbarContentBuilder
@@ -433,10 +514,13 @@ struct CouncilSignalStrip: View {
 
 struct ChartCouncilSheet: View {
     let vm: ChartViewModel
+    var onRequestSemiAutoOrder: ((CouncilSignal) -> Void)? = nil
+
     @Environment(AppSettings.self) private var settings
     @Environment(CouncilRunner.self) private var council
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
 
@@ -475,6 +559,16 @@ struct ChartCouncilSheet: View {
                         }
                     )
 
+                    if trading.executionMode != .paper {
+                        AutoTradingStatusControl(
+                            compact: true,
+                            onOpenSettings: {
+                                dismiss()
+                                router.openSettings()
+                            }
+                        )
+                    }
+
                     aiControlCard
 
                     if let signal = vm.signal {
@@ -483,7 +577,11 @@ struct ChartCouncilSheet: View {
                             isEvaluating: vm.isEvaluatingCouncil || vm.isAskingAI,
                             onPaperTrade: { requestPaperTrade(for: signal) },
                             hasOpenPaperTrade: hasOpenPaper,
-                            disciplineStatus: psychology.disciplineSnapshot.status
+                            disciplineStatus: psychology.disciplineSnapshot.status,
+                            executionMode: trading.executionMode,
+                            onSemiAutoTrade: trading.executionMode.isSemiAuto ? {
+                                onRequestSemiAutoOrder?(signal)
+                            } : nil
                         )
                     } else if vm.isEvaluatingCouncil || vm.isLoading {
                         ProgressView("Running Quant Council…").padding(.top, Theme.Spacing.xxl)
@@ -576,11 +674,11 @@ struct ChartCouncilSheet: View {
     }
 
     private func refreshDiscipline() {
-        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
     }
 
     private func requestPaperTrade(for signal: CouncilSignal) {
-        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
         switch snap.status {
         case .locked:
             return
@@ -593,7 +691,7 @@ struct ChartCouncilSheet: View {
     }
 
     private func executePaperTrade(for signal: CouncilSignal) {
-        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
         guard !snap.status.isLocked else { return }
         if portfolio.openPaperTrade(from: signal) != nil {
             refreshDiscipline()
@@ -606,6 +704,11 @@ struct ChartCouncilSheet: View {
                 HStack(spacing: Theme.Spacing.sm) {
                     Text("Council verdict")
                         .font(.subheadline.weight(.semibold))
+                    ExecutionModeBadge(
+                        mode: trading.executionMode,
+                        isPaused: trading.isEmergencyPaused,
+                        compact: true
+                    )
                     Spacer(minLength: Theme.Spacing.xs)
                     EngineModeBadge(style: badgeStyle)
                 }
@@ -663,7 +766,7 @@ struct ChartCouncilSheet: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44)
 
-        if vm.aiOutcome == nil {
+        if vm.aiOutcome == nil && trading.executionMode == .paper {
             Button {
                 Task { _ = await vm.askAICouncil(forceRefresh: false) }
             } label: {
@@ -674,7 +777,7 @@ struct ChartCouncilSheet: View {
             .disabled(vm.isAskingAI || !hasAIKey || vm.candles.count < 30)
         } else {
             Button {
-                Task { _ = await vm.askAICouncil(forceRefresh: true) }
+                Task { _ = await vm.askAICouncil(forceRefresh: vm.aiOutcome != nil) }
             } label: {
                 label
             }
@@ -719,14 +822,17 @@ struct FullScreenChart: View {
 }
 
 #Preview("Chart Screen") {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.chart") ?? .standard)
+    let ud = UserDefaults(suiteName: "preview.chart") ?? .standard
+    let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
-    let store = InMemorySecretStore(initial: [AIProvider.gemini.keychainAccount: "AIza-preview-key"])
-    let council = CouncilRunner(market: market, settings: settings, secretStore: store)
+    let keyStore = InMemorySecretStore(initial: [AIProvider.gemini.keychainAccount: "AIza-preview-key"])
+    let council = CouncilRunner(market: market, settings: settings, secretStore: keyStore)
     let portfolio = PortfolioStore(settings: settings)
-    let alerts = AlertService(settings: settings, secretStore: store)
-    let psychology = PsychologyStore(settings: settings, secretStore: store)
+    let alerts = AlertService(settings: settings, secretStore: keyStore)
+    let psychology = PsychologyStore(settings: settings, secretStore: keyStore, defaults: ud)
+    let trading = TradingCoordinator(settings: settings, secretStore: keyStore, defaults: ud)
+    let dispatcher = AutoTradeSignalDispatcher()
     let router = AppRouter()
     NavigationStack {
         ChartScreen(symbol: "BTCUSDT", timeframe: .m15, market: .futures)
@@ -738,6 +844,8 @@ struct FullScreenChart: View {
     .environment(portfolio)
     .environment(alerts)
     .environment(psychology)
+    .environment(trading)
+    .environment(dispatcher)
     .environment(router)
     .preferredColorScheme(.dark)
 }

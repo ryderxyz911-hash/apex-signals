@@ -45,6 +45,8 @@ final class ChartViewModel {
     @ObservationIgnored private var council: CouncilRunner?
     @ObservationIgnored private var portfolio: PortfolioStore?
     @ObservationIgnored private var alerts: AlertService?
+    @ObservationIgnored private var shouldAutoPaperTrade: (() -> Bool)?
+    @ObservationIgnored private var onFreshSignal: ((CouncilSignal) async -> Void)?
     @ObservationIgnored private var councilTask: Task<Void, Never>?
     @ObservationIgnored private var attachedScope: ChartScope?
     @ObservationIgnored private var loadedCandlesScope: ChartScope?
@@ -69,11 +71,15 @@ final class ChartViewModel {
     func attach(_ service: MarketDataService,
                 council: CouncilRunner? = nil,
                 portfolio: PortfolioStore? = nil,
-                alerts: AlertService? = nil) {
+                alerts: AlertService? = nil,
+                shouldAutoPaperTrade: (() -> Bool)? = nil,
+                onFreshSignal: ((CouncilSignal) async -> Void)? = nil) {
         self.service = service
         self.council = council
         self.portfolio = portfolio
         self.alerts = alerts
+        self.shouldAutoPaperTrade = shouldAutoPaperTrade
+        self.onFreshSignal = onFreshSignal
 
         let newScope = ChartScope(timeframe: timeframe, market: market)
         let scopeChanged = (attachedScope != nil && attachedScope != newScope)
@@ -242,7 +248,11 @@ final class ChartViewModel {
                 }
                 signalRevision += 1
             }
-            portfolio?.recordSignal(outcome.signal, allowAutoPaperTrade: true)
+            let autoPaper = shouldAutoPaperTrade?() ?? true
+            portfolio?.recordSignal(outcome.signal, allowAutoPaperTrade: autoPaper)
+            if !outcome.fromCache {
+                await onFreshSignal?(outcome.signal)
+            }
             if outcome.signal.isActionable {
                 let alertRes = await alerts?.handleSignal(outcome.signal)
                 if timeframe == reqScope.timeframe && market == reqScope.market {
@@ -301,7 +311,9 @@ final class ChartViewModel {
                 signal = result.signal
                 signalRevision += 1
             }
-            portfolio?.recordSignal(result.signal, allowAutoPaperTrade: true)
+            let autoPaper = shouldAutoPaperTrade?() ?? true
+            portfolio?.recordSignal(result.signal, allowAutoPaperTrade: autoPaper)
+            await onFreshSignal?(result.signal)
             if result.signal.isActionable {
                 let alertRes = await alerts?.handleSignal(result.signal)
                 if !Task.isCancelled,

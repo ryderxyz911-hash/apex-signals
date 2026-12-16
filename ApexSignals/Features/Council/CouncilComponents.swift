@@ -85,6 +85,8 @@ struct ConfidenceGaugeCard: View {
     var onPaperTrade: (() -> Void)? = nil
     var hasOpenPaperTrade: Bool = false
     var disciplineStatus: GuardStatus = .clear
+    var executionMode: ExecutionMode = .paper
+    var onSemiAutoTrade: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -179,7 +181,7 @@ struct ConfidenceGaugeCard: View {
                 if let plan = signal.tradePlan {
                     TradePlanGrid(plan: plan, isVetoed: signal.isVetoed)
                     if signal.isActionable {
-                        paperTradeActionSection
+                        tradeExecutionActionSection
                     }
                 }
             }
@@ -187,7 +189,94 @@ struct ConfidenceGaugeCard: View {
     }
 
     @ViewBuilder
-    private var paperTradeActionSection: some View {
+    private var tradeExecutionActionSection: some View {
+        if signal.market == .spot && signal.side == .short {
+            Label("Spot short orders are blocked. Switch to Perpetual Futures to short.", systemImage: "xmark.octagon.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Theme.amber)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if executionMode.isSemiAuto {
+            semiAutoActionSection
+        } else if executionMode.isFullAuto {
+            fullAutoInfoSection
+        } else {
+            paperTradeActionSection(prominent: true)
+        }
+    }
+
+    @ViewBuilder
+    private var semiAutoActionSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            if let onSemiAutoTrade {
+                switch disciplineStatus {
+                case .locked(let reason, _):
+                    Button(action: {}) {
+                        Label("Execution Locked", systemImage: "lock.shield.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(true)
+
+                    Label(reason, systemImage: "exclamationmark.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.down)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                case .warning:
+                    Button(action: onSemiAutoTrade) {
+                        Label("Execute \(executionMode.badgeText) \(signal.side.label) (Caution)", systemImage: "faceid")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(executionMode.isLive ? Theme.down : Theme.amber)
+
+                case .clear:
+                    Button(action: onSemiAutoTrade) {
+                        Label("Execute \(executionMode.badgeText) \(signal.side.label)", systemImage: "faceid")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(executionMode.isLive ? Theme.down : signal.side.color)
+                }
+            }
+
+            if hasOpenPaperTrade {
+                Label("Paper position active", systemImage: "checkmark.circle.fill")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.up)
+            } else if let onPaperTrade, !disciplineStatus.isLocked {
+                Button(action: onPaperTrade) {
+                    Label("Log Paper \(signal.side.label)", systemImage: "doc.text.fill")
+                        .font(.caption.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glass)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fullAutoInfoSection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.sm) {
+                ExecutionModeBadge(mode: executionMode, compact: true)
+                Text(disciplineStatus.isLocked
+                     ? "Full-Auto halted by Discipline Guard lock."
+                     : "Guarded Full-Auto monitors qualifying foreground signals.")
+                    .font(.caption)
+                    .foregroundStyle(disciplineStatus.isLocked ? Theme.down : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            paperTradeActionSection(prominent: false)
+        }
+    }
+
+    @ViewBuilder
+    private func paperTradeActionSection(prominent: Bool) -> some View {
         if hasOpenPaperTrade {
             Label("Paper position active", systemImage: "checkmark.circle.fill")
                 .font(.footnote.weight(.semibold))
@@ -211,22 +300,40 @@ struct ConfidenceGaugeCard: View {
                 }
 
             case .warning:
-                Button(action: onPaperTrade) {
-                    Label("Open Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
-                        .font(.subheadline.weight(.bold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                if prominent {
+                    Button(action: onPaperTrade) {
+                        Label("Open Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Theme.amber)
+                } else {
+                    Button(action: onPaperTrade) {
+                        Label("Log Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(Theme.amber)
 
             case .clear:
-                Button(action: onPaperTrade) {
-                    Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
-                        .font(.subheadline.weight(.bold))
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                if prominent {
+                    Button(action: onPaperTrade) {
+                        Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(signal.side.color)
+                } else {
+                    Button(action: onPaperTrade) {
+                        Label("Log Paper \(signal.side.label)", systemImage: "doc.text.fill")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
                 }
-                .buttonStyle(.glassProminent)
-                .tint(signal.side.color)
             }
         }
     }

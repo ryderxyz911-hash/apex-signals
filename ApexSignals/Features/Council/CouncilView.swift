@@ -10,6 +10,8 @@ struct CouncilView: View {
     @Environment(WatchlistStore.self) private var watchlist
     @Environment(AlertService.self) private var alerts
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
+    @Environment(AutoTradeSignalDispatcher.self) private var autoTradeDispatcher
     @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -20,6 +22,7 @@ struct CouncilView: View {
     @State private var lastAlertResult: AlertDispatchResult?
     @State private var pendingWarningSignal: CouncilSignal? = nil
     @State private var showWarningConfirm = false
+    @State private var orderConfirmationSignal: CouncilSignal? = nil
 
     private var availableSymbols: [String] {
         var list = watchlist.symbols
@@ -96,6 +99,13 @@ struct CouncilView: View {
                         onOpenSettings: { router.openSettings() }
                     )
 
+                    if trading.executionMode != .paper {
+                        AutoTradingStatusControl(
+                            compact: false,
+                            onOpenSettings: { router.openSettings() }
+                        )
+                    }
+
                     signalEngineCard(mode: $settings.signalMode)
 
                     if let signal = displayedSignal {
@@ -104,7 +114,11 @@ struct CouncilView: View {
                             isEvaluating: isEvaluatingQuant || isAskingAI,
                             onPaperTrade: { requestPaperTrade(for: signal) },
                             hasOpenPaperTrade: hasOpenPaper,
-                            disciplineStatus: psychology.disciplineSnapshot.status
+                            disciplineStatus: psychology.disciplineSnapshot.status,
+                            executionMode: trading.executionMode,
+                            onSemiAutoTrade: trading.executionMode.isSemiAuto ? {
+                                orderConfirmationSignal = signal
+                            } : nil
                         )
                     } else if isEvaluatingQuant {
                         SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.xl) {
@@ -196,6 +210,9 @@ struct CouncilView: View {
                     Text("A discipline warning is active. Confirm you want to open this paper trade.")
                 }
             }
+            .sheet(item: $orderConfirmationSignal) { signal in
+                OrderConfirmationSheet(signal: signal)
+            }
             .task(id: evaluationKey) {
                 if !didSyncDefaults {
                     didSyncDefaults = true
@@ -260,11 +277,11 @@ struct CouncilView: View {
     }
 
     private func refreshDiscipline() {
-        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
     }
 
     private func requestPaperTrade(for signal: CouncilSignal) {
-        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
         switch snap.status {
         case .locked:
             return
@@ -277,7 +294,7 @@ struct CouncilView: View {
     }
 
     private func executePaperTrade(for signal: CouncilSignal) {
-        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
         guard !snap.status.isLocked else { return }
         if portfolio.openPaperTrade(from: signal) != nil {
             refreshDiscipline()
@@ -295,6 +312,11 @@ struct CouncilView: View {
                         .padding(.horizontal, Theme.Spacing.sm)
                         .padding(.vertical, 2)
                         .background(Theme.surfaceElevated, in: .capsule)
+                    ExecutionModeBadge(
+                        mode: trading.executionMode,
+                        isPaused: trading.isEmergencyPaused,
+                        compact: true
+                    )
                     Spacer(minLength: Theme.Spacing.xs)
                     EngineModeBadge(style: engineBadgeStyle)
                 }
@@ -365,7 +387,7 @@ struct CouncilView: View {
         }
         .frame(maxWidth: .infinity, minHeight: 44)
 
-        if aiOutcome == nil {
+        if aiOutcome == nil && trading.executionMode == .paper {
             Button {
                 Task { await askAINow(forceRefresh: false) }
             } label: {
@@ -376,7 +398,7 @@ struct CouncilView: View {
             .disabled(isAskingAI || !hasAIKey)
         } else {
             Button {
-                Task { await askAINow(forceRefresh: true) }
+                Task { await askAINow(forceRefresh: aiOutcome != nil) }
             } label: {
                 buttonLabel
             }
@@ -460,7 +482,14 @@ struct CouncilView: View {
             weights: weights
         ) {
             guard !Task.isCancelled else { return }
-            portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
+            portfolio.recordSignal(res.signal, allowAutoPaperTrade: trading.executionMode == .paper)
+            await autoTradeDispatcher.evaluateIfFullAuto(
+                signal: res.signal,
+                trading: trading,
+                portfolio: portfolio,
+                psychology: psychology,
+                settings: settings
+            )
             if res.signal.isActionable {
                 let alertRes = await alerts.handleSignal(res.signal)
                 if selectedSymbol == reqSym && selectedTimeframe == reqTF && selectedMarket == reqMkt {
@@ -483,7 +512,16 @@ struct CouncilView: View {
             weights: weights,
             forceRefresh: forceRefresh
         ) {
-            portfolio.recordSignal(outcome.signal, allowAutoPaperTrade: true)
+            portfolio.recordSignal(outcome.signal, allowAutoPaperTrade: trading.executionMode == .paper)
+            if !outcome.fromCache {
+                await autoTradeDispatcher.evaluateIfFullAuto(
+                    signal: outcome.signal,
+                    trading: trading,
+                    portfolio: portfolio,
+                    psychology: psychology,
+                    settings: settings
+                )
+            }
             if outcome.signal.isActionable {
                 let alertRes = await alerts.handleSignal(outcome.signal)
                 if selectedSymbol == reqSym && selectedTimeframe == reqTF && selectedMarket == reqMkt {
@@ -495,14 +533,17 @@ struct CouncilView: View {
 }
 
 #Preview("Expert Council") {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.council") ?? .standard)
+    let ud = UserDefaults(suiteName: "preview.council") ?? .standard
+    let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
-    let store = InMemorySecretStore(initial: [AIProvider.gemini.keychainAccount: "AIza-preview-key"])
-    let council = CouncilRunner(market: market, settings: settings, secretStore: store)
+    let keyStore = InMemorySecretStore(initial: [AIProvider.gemini.keychainAccount: "AIza-preview-key"])
+    let council = CouncilRunner(market: market, settings: settings, secretStore: keyStore)
     let portfolio = PortfolioStore(settings: settings)
-    let alerts = AlertService(settings: settings, secretStore: store)
-    let psychology = PsychologyStore(settings: settings, secretStore: store)
+    let alerts = AlertService(settings: settings, secretStore: keyStore)
+    let psychology = PsychologyStore(settings: settings, secretStore: keyStore, defaults: ud)
+    let trading = TradingCoordinator(settings: settings, secretStore: keyStore, defaults: ud)
+    let dispatcher = AutoTradeSignalDispatcher()
     let router = AppRouter()
     CouncilView()
         .environment(settings)
@@ -512,6 +553,8 @@ struct CouncilView: View {
         .environment(portfolio)
         .environment(alerts)
         .environment(psychology)
+        .environment(trading)
+        .environment(dispatcher)
         .environment(router)
         .preferredColorScheme(.dark)
 }

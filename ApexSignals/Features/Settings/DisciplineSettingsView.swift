@@ -5,6 +5,7 @@ import SwiftUI
 struct DisciplineSettingsView: View {
     @Environment(PsychologyStore.self) private var psychology
     @Environment(PortfolioStore.self) private var portfolio
+    @Environment(TradingCoordinator.self) private var trading
 
     @State private var usdLimitText: String = ""
     @State private var usdLimitError: String? = nil
@@ -300,9 +301,9 @@ struct DisciplineSettingsView: View {
     // MARK: - Helpers
 
     private func refreshSnapshot() {
-        psychology.refreshDiscipline(
-            positions: portfolio.positions,
-            accountEquity: portfolio.stats.equity
+        _ = psychology.refreshCombinedDiscipline(
+            portfolio: portfolio,
+            trading: trading
         )
     }
 
@@ -454,6 +455,7 @@ private struct DisciplineStatusPreviewCard: View {
     let settings = AppSettings(defaults: ud)
     let portfolio = PortfolioStore(settings: settings)
     let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
+    let trading = TradingCoordinator(settings: settings, secretStore: InMemorySecretStore(), defaults: ud)
     let sampleTrades: [TradeOutcomeSummary] = [
         TradeOutcomeSummary(
             id: UUID(),
@@ -494,5 +496,6 @@ private struct DisciplineStatusPreviewCard: View {
     .environment(settings)
     .environment(portfolio)
     .environment(psychology)
+    .environment(trading)
     .preferredColorScheme(.dark)
 }

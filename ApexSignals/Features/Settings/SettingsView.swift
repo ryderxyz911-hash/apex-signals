@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(AlertService.self) private var alerts
     @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
 
     private let balanceChoices: [Double] = [1_000, 5_000, 10_000, 25_000, 100_000]
 
@@ -123,6 +124,49 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    let exchange = trading.selectedExchange
+                    let hasAnyExchangeKey = trading.hasCredentials(exchange: exchange, environment: .testnet)
+                        || trading.hasCredentials(exchange: exchange, environment: .live)
+                    let activeAuditPassed = trading.permissionReport(exchange: exchange, environment: .live)?.passedSafetyCheck == true
+                        || trading.permissionReport(exchange: exchange, environment: .testnet)?.passedSafetyCheck == true
+
+                    NavigationLink {
+                        AutoTradingSettingsView()
+                    } label: {
+                        LabeledContent("Execution Mode") {
+                            ExecutionModeBadge(
+                                mode: trading.executionMode,
+                                isPaused: trading.isEmergencyPaused,
+                                compact: true
+                            )
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Execution Mode, \(trading.executionMode.displayName)")
+                    }
+
+                    NavigationLink {
+                        ExchangeKeysView()
+                    } label: {
+                        LabeledContent("Exchange API Keys") {
+                            HStack(spacing: Theme.Spacing.xs) {
+                                Text(exchange.displayName)
+                                    .foregroundStyle(.secondary)
+                                Image(systemName: activeAuditPassed ? "checkmark.shield.fill" : (hasAnyExchangeKey ? "key.fill" : "key.slash"))
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(activeAuditPassed ? Theme.up : (hasAnyExchangeKey ? Theme.cyan : Theme.amber))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Exchange API Keys, \(exchange.displayName), \(activeAuditPassed ? "verified" : (hasAnyExchangeKey ? "stored" : "not configured"))")
+                    }
+                } header: {
+                    Text("Auto-Trading")
+                } footer: {
+                    Text("Defaults to Paper mode on every cold launch. Requires withdrawal-disabled trade-only keys, Testnet validation, and Face ID to unlock Live Semi-Auto or Guarded Full-Auto.")
+                }
+
+                Section {
                     Picker("Primary exchange", selection: $settings.primaryExchange) {
                         ForEach(ExchangeID.selectable) { Text($0.displayName).tag($0) }
                     }
@@ -177,17 +221,10 @@ struct SettingsView: View {
                     .onChange(of: settings.paperStartingBalance) { _, _ in
                         portfolio.recomputeStats()
                     }
-                    Toggle(isOn: $settings.autoTradingEnabled) {
-                        HStack {
-                            Text("Real auto-trading")
-                            PhaseBadge(phase: 5)
-                        }
-                    }
-                    .disabled(true)
                 } header: {
-                    Text("Trading")
+                    Text("Paper Trading")
                 } footer: {
-                    Text("Paper trades size positions by fixed % risk (capped at 5× equity) and bank 40%/35%/25% at TP1/TP2/TP3 with breakeven trailing stops. Real auto-trading arrives in Phase 5.")
+                    Text("Paper trades size positions by fixed % risk (capped at 5× equity) and bank 40%/35%/25% at TP1/TP2/TP3 with breakeven trailing stops.")
                 }
 
                 Section("About") {
@@ -207,7 +244,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .task {
                 await alerts.refreshAuthorizationStatus()
-                psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+                _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
             }
         }
     }
@@ -637,20 +674,23 @@ extension Bundle {
 }
 
 #Preview("Settings") {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.settings") ?? .standard)
+    let ud = UserDefaults(suiteName: "preview.settings") ?? .standard
+    let settings = AppSettings(defaults: ud)
     let market = MarketDataService(settings: settings)
     let portfolio = PortfolioStore(settings: settings)
     let previewStore = InMemorySecretStore(initial: [
         AIProvider.gemini.keychainAccount: "AIza-preview-key"
     ])
     let alerts = AlertService(settings: settings, secretStore: previewStore)
-    let psychology = PsychologyStore(settings: settings, secretStore: previewStore)
+    let psychology = PsychologyStore(settings: settings, secretStore: previewStore, defaults: ud)
+    let trading = TradingCoordinator(settings: settings, secretStore: previewStore, defaults: ud)
     SettingsView()
         .environment(settings)
         .environment(market)
         .environment(portfolio)
         .environment(alerts)
         .environment(psychology)
+        .environment(trading)
         .preferredColorScheme(.dark)
 }
 
