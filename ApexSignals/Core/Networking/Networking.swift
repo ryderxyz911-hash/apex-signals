@@ -7,6 +7,7 @@ enum APIError: LocalizedError {
     case badStatus(Int, String)
     case decoding(String)
     case invalidURL
+    case unsupported(String)
     case allSourcesFailed(String)
 
     var errorDescription: String? {
@@ -18,6 +19,7 @@ enum APIError: LocalizedError {
             return "\(host) returned HTTP \(code)."
         case .decoding(let what): return "Could not read \(what) data."
         case .invalidURL: return "Invalid request URL."
+        case .unsupported(let what): return "\(what) is not available on this exchange."
         case .allSourcesFailed(let detail): return "All market data sources failed. \(detail)"
         }
     }

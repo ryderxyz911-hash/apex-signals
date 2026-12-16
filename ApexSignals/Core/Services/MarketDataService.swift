@@ -14,6 +14,8 @@ final class MarketDataService {
     /// The exchange that served the most recent successful request, per market.
     private(set) var activeSource: [MarketType: ExchangeID] = [:]
     private(set) var lastError: String?
+    private(set) var cachedFearGreed: FearGreedReading?
+    @ObservationIgnored private var fearGreedFetchedAt: Date?
 
     init(settings: AppSettings) {
         self.settings = settings
@@ -33,13 +35,15 @@ final class MarketDataService {
         return order.compactMap { clients[$0] }
     }
 
-    private func withFallback<T>(_ market: MarketType, _ op: (ExchangeClient) async throws -> T) async throws -> T {
+    private func withFallback<T>(_ market: MarketType,
+                                 rememberSource: Bool = true,
+                                 _ op: (ExchangeClient) async throws -> T) async throws -> T {
         var failures: [String] = []
         for client in orderedClients(market) {
             do {
                 let value = try await op(client)
-                if activeSource[market] != client.id { activeSource[market] = client.id }
-                lastError = nil
+                if rememberSource && activeSource[market] != client.id { activeSource[market] = client.id }
+                if rememberSource { lastError = nil }
                 return value
             } catch {
                 if error is CancellationError { throw error }
@@ -47,7 +51,7 @@ final class MarketDataService {
             }
         }
         let message = failures.joined(separator: " · ")
-        lastError = message
+        if rememberSource { lastError = message }
         throw APIError.allSourcesFailed(message)
     }
 
@@ -62,6 +66,74 @@ final class MarketDataService {
 
     func tickers(market: MarketType) async throws -> [Ticker] {
         try await withFallback(market) { try await $0.tickers(market: market) }
+    }
+
+    func orderBook(symbol: String, market: MarketType, limit: Int = 25) async throws -> OrderBookSnapshot {
+        try await withFallback(market, rememberSource: false) {
+            try await $0.orderBook(symbol: symbol, market: market, limit: limit)
+        }
+    }
+
+    func fundingRate(symbol: String) async throws -> FundingSnapshot {
+        try await withFallback(.futures, rememberSource: false) {
+            try await $0.fundingRate(symbol: symbol)
+        }
+    }
+
+    func openInterest(symbol: String) async throws -> OpenInterestSnapshot {
+        try await withFallback(.futures, rememberSource: false) {
+            try await $0.openInterest(symbol: symbol)
+        }
+    }
+
+    func longShortRatio(symbol: String) async throws -> LongShortSnapshot {
+        try await withFallback(.futures, rememberSource: false) {
+            try await $0.longShortRatio(symbol: symbol)
+        }
+    }
+
+    func recentLiquidations(symbol: String) async throws -> LiquidationSummary {
+        try await withFallback(.futures, rememberSource: false) {
+            try await $0.recentLiquidations(symbol: symbol)
+        }
+    }
+
+    func fearGreed(forceRefresh: Bool = false) async throws -> FearGreedReading {
+        if !forceRefresh,
+           let cached = cachedFearGreed,
+           let fetchedAt = fearGreedFetchedAt,
+           Date().timeIntervalSince(fetchedAt) < 900 {
+            return cached
+        }
+        let reading = try await FearGreedClient.fetch()
+        cachedFearGreed = reading
+        fearGreedFetchedAt = Date()
+        return reading
+    }
+
+    /// Fetches all supplementary order-book, futures derivatives, and Fear & Greed feeds in parallel.
+    /// Individual failures degrade gracefully to nil so the Quant Council never stalls.
+    func marketContext(symbol: String, market: MarketType) async -> MarketContext {
+        async let ob: OrderBookSnapshot? = try? await orderBook(symbol: symbol, market: market, limit: 25)
+        async let fr: FundingSnapshot? = try? await fundingRate(symbol: symbol)
+        async let oi: OpenInterestSnapshot? = try? await openInterest(symbol: symbol)
+        async let ls: LongShortSnapshot? = try? await longShortRatio(symbol: symbol)
+        async let liq: LiquidationSummary? = try? await recentLiquidations(symbol: symbol)
+        async let fng: FearGreedReading? = try? await fearGreed()
+
+        let (orderBook, funding, openInterest, longShort, liquidations, fearGreed) =
+            await (ob, fr, oi, ls, liq, fng)
+
+        return MarketContext(
+            orderBook: orderBook,
+            funding: funding,
+            openInterest: openInterest,
+            longShort: longShort,
+            liquidations: liquidations,
+            fearGreed: fearGreed,
+            source: source(for: market),
+            fetchedAt: Date()
+        )
     }
 
     /// Live streams use whichever source last answered REST successfully.

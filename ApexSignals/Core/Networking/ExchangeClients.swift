@@ -8,6 +8,13 @@ protocol ExchangeClient: AnyObject, Sendable {
     func tickers(market: MarketType) async throws -> [Ticker]
     func tickerStream(symbols: [String], market: MarketType) -> AsyncThrowingStream<TickerUpdate, Error>
     func candleStream(symbol: String, timeframe: Timeframe, market: MarketType) -> AsyncThrowingStream<Candle, Error>
+
+    // Phase 2: Order book & futures derivatives feeds
+    func orderBook(symbol: String, market: MarketType, limit: Int) async throws -> OrderBookSnapshot
+    func fundingRate(symbol: String) async throws -> FundingSnapshot
+    func openInterest(symbol: String) async throws -> OpenInterestSnapshot
+    func longShortRatio(symbol: String) async throws -> LongShortSnapshot
+    func recentLiquidations(symbol: String) async throws -> LiquidationSummary
 }
 
 /// Thread-safe "which mirror worked last" memory for clients with several hosts.
@@ -43,7 +50,7 @@ final class BinanceClient: ExchangeClient, @unchecked Sendable {
         }
     }
 
-    private func withHosts<T>(_ market: MarketType, _ op: (String) async throws -> T) async throws -> T {
+    func withHosts<T>(_ market: MarketType, _ op: (String) async throws -> T) async throws -> T {
         let list = hosts(market)
         let start = preference.get(market) % list.count
         var lastError: Error = APIError.invalidURL
@@ -132,12 +139,12 @@ final class BinanceClient: ExchangeClient, @unchecked Sendable {
 
 final class BybitClient: ExchangeClient, @unchecked Sendable {
     let id = ExchangeID.bybit
-    private let rest = "https://api.bybit.com/v5/market"
+    let rest = "https://api.bybit.com/v5/market"
 
-    private func category(_ m: MarketType) -> String { m == .spot ? "spot" : "linear" }
+    func category(_ m: MarketType) -> String { m == .spot ? "spot" : "linear" }
     private func wsURL(_ m: MarketType) -> URL { URL(string: "wss://stream.bybit.com/v5/public/\(category(m))")! }
 
-    private func list(_ url: URL, _ what: String) async throws -> [Any] {
+    func list(_ url: URL, _ what: String) async throws -> [Any] {
         guard let root = try await HTTP.json(url) as? [String: Any] else { throw APIError.decoding(what) }
         if let code = root["retCode"] as? Int, code != 0 { throw APIError.decoding("\(what) (\(root["retMsg"] ?? code))") }
         guard let result = root["result"] as? [String: Any], let list = result["list"] as? [Any] else {
@@ -221,7 +228,8 @@ final class BybitClient: ExchangeClient, @unchecked Sendable {
 
 final class OKXClient: ExchangeClient, @unchecked Sendable {
     let id = ExchangeID.okx
-    private let rest = "https://www.okx.com/api/v5/market"
+    let rest = "https://www.okx.com/api/v5/market"
+    let apiRoot = "https://www.okx.com/api/v5"
 
     static func instId(_ symbol: String, _ market: MarketType) -> String {
         let base = Symbol.base(of: symbol)
@@ -232,7 +240,7 @@ final class OKXClient: ExchangeClient, @unchecked Sendable {
         inst.replacingOccurrences(of: "-SWAP", with: "").replacingOccurrences(of: "-", with: "")
     }
 
-    private func data(_ url: URL, _ what: String) async throws -> [Any] {
+    func data(_ url: URL, _ what: String) async throws -> [Any] {
         guard let root = try await HTTP.json(url) as? [String: Any] else { throw APIError.decoding(what) }
         if let code = root["code"] as? String, code != "0" { throw APIError.decoding("\(what) (\(root["msg"] ?? code))") }
         guard let rows = root["data"] as? [Any] else { throw APIError.decoding(what) }
