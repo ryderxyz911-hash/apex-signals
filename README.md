@@ -27,7 +27,7 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 Primary exchange (Binance or Bybit) → the other one → OKX. For Binance spot, the app also tries Binance's public mirror `data-api.binance.vision`. Binance blocks US IPs and Bybit blocks some regions; the fallback handles this automatically.
 
 ## Build the IPA (no Mac needed)
-Every push to `main` runs `.github/workflows/build-ipa.yml` on GitHub's Apple Silicon runner (`macos-26`: macOS 26 + Xcode 26+, iOS 26+ SDK):
+Every push to `main` runs `.github/workflows/build-ipa.yml` on GitHub's macOS 26 runner (`macos-26-intel`: macOS 26 + Xcode 26.6, iOS 26.5 SDK):
 1. `xcodegen generate` creates `ApexSignals.xcodeproj` from `project.yml`
 2. `xcodebuild` builds a Release version for `iphoneos` with code signing disabled
 3. `Payload/ApexSignals.app` is zipped into **`ApexSignals.ipa`**
