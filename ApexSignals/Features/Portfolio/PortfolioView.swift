@@ -1,17 +1,29 @@
 import SwiftUI
 import Charts
 
-/// Real Phase 2 Portfolio tab: paper account balance, equity curve, open & closed paper trades,
-/// per-expert leaderboard filterable by coin/TF, and signal history.
+/// Portfolio tab: paper account balance, equity curve, open & closed paper trades,
+/// per-expert leaderboard (tappable to ExpertDetailStatsView), historical Backtest, and signal history.
 struct PortfolioView: View {
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(AppSettings.self) private var settings
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum SectionTab: String, CaseIterable, Identifiable {
         case positions = "Positions"
         case leaderboard = "Leaderboard"
+        case backtest = "Backtest"
         case signals = "Signals"
+
         var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .positions: return "briefcase.fill"
+            case .leaderboard: return "trophy.fill"
+            case .backtest: return "clock.arrow.circlepath"
+            case .signals: return "waveform.path.ecg"
+            }
+        }
     }
 
     @State private var activeTab: SectionTab = .positions
@@ -26,26 +38,30 @@ struct PortfolioView: View {
             ScrollView {
                 LazyVStack(spacing: Theme.Spacing.md) {
                     accountHeroCard
-                    kpiGrid
-                    if stats.equityCurve.count > 1 {
-                        equityCurveCard
-                    }
 
-                    Picker("Portfolio section", selection: $activeTab) {
-                        ForEach(SectionTab.allCases) { Text($0.rawValue).tag($0) }
+                    PortfolioSectionBar(selection: $activeTab)
+
+                    if activeTab != .backtest {
+                        kpiGrid
+                        if stats.equityCurve.count > 1 {
+                            equityCurveCard
+                        }
                     }
-                    .pickerStyle(.segmented)
 
                     switch activeTab {
                     case .positions:
                         positionsSection
                     case .leaderboard:
                         leaderboardSection
+                    case .backtest:
+                        BacktestView()
                     case .signals:
                         signalsSection
                     }
 
-                    roadmapFooter
+                    if activeTab != .backtest {
+                        roadmapFooter
+                    }
                 }
                 .padding(.horizontal, Theme.Spacing.lg)
                 .padding(.bottom, Theme.Spacing.xxl)
@@ -75,7 +91,11 @@ struct PortfolioView: View {
                 Text("This clears all paper trades, signal history, and tracked expert win rates.")
             }
             .navigationDestination(for: ChartRoute.self) { route in
-                ChartScreen(symbol: route.symbol, timeframe: settings.defaultTimeframe, market: settings.marketType)
+                ChartScreen(
+                    symbol: route.symbol,
+                    timeframe: route.timeframe ?? settings.defaultTimeframe,
+                    market: route.market ?? settings.marketType
+                )
             }
         }
     }
@@ -106,7 +126,7 @@ struct PortfolioView: View {
                         .font(.largeTitle.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: stats.equity))
-                        .animation(.snappy(duration: 0.24), value: stats.equity)
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: stats.equity)
                     Spacer()
                     ChangePill(percent: stats.totalPnLPercent)
                 }
@@ -181,10 +201,18 @@ struct PortfolioView: View {
 
     // MARK: - Equity Curve
 
+    private var equityCurveDomain: ClosedRange<Double> {
+        let vals = stats.equityCurve.map(\.equity).filter(\.isFinite)
+        let rawMin = min(vals.min() ?? stats.startingBalance, stats.startingBalance)
+        let rawMax = max(vals.max() ?? stats.startingBalance, stats.startingBalance)
+        let span = max(rawMax - rawMin, max(1.0, abs(stats.startingBalance) * 0.01))
+        let pad = span * 0.08
+        return (rawMin - pad)...(rawMax + pad)
+    }
+
     private var equityCurveCard: some View {
         let curve = stats.equityCurve
-        let lo = (curve.map(\.equity).min() ?? stats.startingBalance) * 0.998
-        let hi = (curve.map(\.equity).max() ?? stats.startingBalance) * 1.002
+        let domain = equityCurveDomain
         let color = stats.equity >= stats.startingBalance ? Theme.up : Theme.down
 
         return SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
@@ -196,7 +224,7 @@ struct PortfolioView: View {
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     ForEach(curve) { pt in
                         AreaMark(x: .value("Trade", pt.id),
-                                 yStart: .value("Base", lo),
+                                 yStart: .value("Base", domain.lowerBound),
                                  yEnd: .value("Equity", pt.equity))
                             .foregroundStyle(LinearGradient(colors: [color.opacity(0.30), color.opacity(0.0)],
                                                             startPoint: .top, endPoint: .bottom))
@@ -208,7 +236,7 @@ struct PortfolioView: View {
                     }
                 }
                 .chartXAxis(.hidden)
-                .chartYScale(domain: lo...(hi > lo ? hi : lo + 1))
+                .chartYScale(domain: domain)
                 .chartYAxis {
                     AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                         AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
@@ -276,8 +304,10 @@ struct PortfolioView: View {
                         } label: {
                             Label(filterSymbol.map { Symbol.base(of: $0) } ?? "All Coins", systemImage: "bitcoinsign.circle")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, Theme.Spacing.md)
-                                .frame(minHeight: 36)
+                                .frame(minHeight: 44)
+                                .contentShape(.capsule)
                                 .glassEffect(.regular.interactive(), in: .capsule)
                         }
 
@@ -289,8 +319,10 @@ struct PortfolioView: View {
                         } label: {
                             Label(filterTimeframe?.label ?? "All TFs", systemImage: "clock")
                                 .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
                                 .padding(.horizontal, Theme.Spacing.md)
-                                .frame(minHeight: 36)
+                                .frame(minHeight: 44)
+                                .contentShape(.capsule)
                                 .glassEffect(.regular.interactive(), in: .capsule)
                         }
                     }
@@ -301,7 +333,17 @@ struct PortfolioView: View {
             }
 
             ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
-                LeaderboardRow(rank: idx + 1, entry: entry, adaptiveEnabled: settings.useAdaptiveWeights)
+                NavigationLink {
+                    ExpertDetailStatsView(
+                        expert: entry.expert,
+                        timeframe: filterTimeframe,
+                        symbol: filterSymbol
+                    )
+                } label: {
+                    LeaderboardRow(rank: idx + 1, entry: entry, adaptiveEnabled: settings.useAdaptiveWeights)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens detailed statistics for \(entry.expert.name)")
             }
         }
     }
@@ -317,7 +359,7 @@ struct PortfolioView: View {
             }
         } else {
             ForEach(portfolio.signalHistory.prefix(40)) { sig in
-                NavigationLink(value: ChartRoute(symbol: sig.symbol)) {
+                NavigationLink(value: ChartRoute(symbol: sig.symbol, timeframe: sig.timeframe, market: sig.market)) {
                     SurfaceCard(cornerRadius: Theme.Radius.lg, padding: Theme.Spacing.md) {
                         HStack(spacing: Theme.Spacing.md) {
                             CoinAvatar(base: Symbol.base(of: sig.symbol), size: 36)
@@ -330,6 +372,11 @@ struct PortfolioView: View {
                                         .padding(.vertical, 2)
                                         .background(Theme.surfaceElevated, in: .capsule)
                                     Text(sig.market.shortLabel).font(.caption2).foregroundStyle(.secondary)
+                                    if sig.mode == .ai {
+                                        Text("AI")
+                                            .font(.caption2.weight(.heavy))
+                                            .foregroundStyle(Theme.violet)
+                                    }
                                 }
                                 Text(sig.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
@@ -338,6 +385,7 @@ struct PortfolioView: View {
                                 SignalBadgePill(signal: sig, compact: true)
                                 Text(sig.timestamp, style: .relative)
                                     .font(.caption2).foregroundStyle(.tertiary)
+                                    .monospacedDigit()
                             }
                         }
                     }
@@ -347,11 +395,10 @@ struct PortfolioView: View {
         }
     }
 
-    // MARK: - Upcoming Phases Footer
+    // MARK: - Upcoming Phases Footer (Phase 4 preserved until M2)
 
     private var roadmapFooter: some View {
         VStack(spacing: Theme.Spacing.sm) {
-            roadmapCard("Backtester", "Replay the council over months of history before trusting a setup.", "clock.arrow.circlepath", 3)
             roadmapCard("Trade journal & discipline guard", "Mood/thesis logging, weekly AI review, daily loss limit & tilt lock.", "lock.shield.fill", 4)
         }
         .padding(.top, Theme.Spacing.sm)
@@ -375,6 +422,44 @@ struct PortfolioView: View {
                 }
             }
         }
+    }
+}
+
+// MARK: - Control-Layer Section Pill Bar
+
+private struct PortfolioSectionBar: View {
+    @Binding var selection: PortfolioView.SectionTab
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var sectionNamespace
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: Theme.Spacing.sm) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    ForEach(PortfolioView.SectionTab.allCases) { tab in
+                        Button {
+                            if reduceMotion {
+                                selection = tab
+                            } else {
+                                withAnimation(.snappy(duration: 0.22)) { selection = tab }
+                            }
+                        } label: {
+                            HStack(spacing: Theme.Spacing.xs) {
+                                Image(systemName: tab.icon)
+                                    .font(.caption.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text(tab.rawValue)
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        .buttonStyle(GlassChipStyle(selected: tab == selection))
+                        .glassEffectID(tab, in: sectionNamespace)
+                    }
+                }
+                .padding(.horizontal, Theme.Spacing.xs)
+            }
+        }
+        .scrollClipDisabled()
     }
 }
 
@@ -431,9 +516,12 @@ struct PaperPositionCard: View {
                         Text("Last \(Format.price(position.lastPrice)) · Rem \(Int((position.remainingFraction * 100).rounded()))%")
                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                         Spacer()
-                        Button("Close Position", role: .destructive, action: onClose)
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
+                        Button(role: .destructive, action: onClose) {
+                            Text("Close Position")
+                                .font(.caption.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.glass)
                     }
                 }
             }
@@ -518,16 +606,34 @@ struct LeaderboardRow: View {
                         .font(.caption2.weight(.semibold)).monospacedDigit()
                         .foregroundStyle(Theme.cyan)
                 }
+
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
             }
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-#Preview {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview-portfolio")!)
+#Preview("Portfolio") {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.portfolio") ?? .standard)
+    let market = MarketDataService(settings: settings)
+    let watchlist = WatchlistStore(market: market, settings: settings)
+    let council = CouncilRunner(market: market, settings: settings)
     let portfolio = PortfolioStore(settings: settings)
+    let backtest = BacktestStore(market: market, settings: settings)
+    let router = AppRouter()
+    let alerts = AlertService(settings: settings)
     PortfolioView()
         .environment(settings)
+        .environment(market)
+        .environment(watchlist)
+        .environment(council)
         .environment(portfolio)
+        .environment(backtest)
+        .environment(router)
+        .environment(alerts)
+        .preferredColorScheme(.dark)
 }

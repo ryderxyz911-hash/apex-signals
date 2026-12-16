@@ -95,14 +95,15 @@ final class PortfolioStore {
     /// Records a newly computed signal and optionally opens an automatic paper position if eligible.
     @discardableResult
     func recordSignal(_ signal: CouncilSignal, allowAutoPaperTrade: Bool = true) -> PaperPosition? {
-        // Deduplicate rapid re-evaluations of the same symbol/TF/side within 60 seconds.
-        let isDuplicate = signalHistory.first.map { prev in
+        // Deduplicate rapid re-evaluations of the same symbol/TF/market/side/mode within 60 seconds.
+        let isDuplicate = signalHistory.contains { prev in
             prev.symbol == signal.symbol
                 && prev.timeframe == signal.timeframe
                 && prev.market == signal.market
                 && prev.side == signal.side
+                && prev.mode == signal.mode
                 && abs(signal.timestamp.timeIntervalSince(prev.timestamp)) < 60
-        } ?? false
+        }
 
         if !isDuplicate {
             signalHistory.insert(signal, at: 0)

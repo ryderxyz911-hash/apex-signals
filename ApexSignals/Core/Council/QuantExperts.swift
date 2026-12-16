@@ -648,7 +648,7 @@ enum VolatilityExpert {
     }
 }
 
-// MARK: - 7. News Expert (AI Mode Only Placeholder in Phase 2)
+// MARK: - 7. News Expert (AI Mode Only)
 
 enum NewsExpert {
     static func quantPlaceholder(weight: Double) -> ExpertVote {
@@ -656,9 +656,23 @@ enum NewsExpert {
                    score: 0,
                    confidence: 0,
                    weight: weight,
-                   reasons: ["Crypto headline analysis activates in AI Council mode (Phase 3)"],
+                   reasons: ["Crypto headline analysis activates in AI Council mode — tap Ask the Council."],
                    metrics: ["Mode": "AI Only"],
                    vetoReason: nil,
                    isActive: false)
+    }
+
+    static func noHeadlinesVote(weight: Double, warning: String? = nil) -> ExpertVote {
+        let reason = warning?.isEmpty == false
+            ? "News feed unavailable (\(warning!)) — standing aside on headlines."
+            : "No recent crypto headlines available for this pair."
+        return ExpertVote(expert: .news,
+                          score: 0,
+                          confidence: 0,
+                          weight: weight,
+                          reasons: [reason],
+                          metrics: ["Headlines": "0"],
+                          vetoReason: nil,
+                          isActive: false)
     }
 }

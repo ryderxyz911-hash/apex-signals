@@ -9,6 +9,10 @@ struct ApexSignalsApp: App {
     @State private var watchlist: WatchlistStore
     @State private var council: CouncilRunner
     @State private var portfolio: PortfolioStore
+    @State private var router: AppRouter
+    @State private var scanner: ScannerService
+    @State private var backtest: BacktestStore
+    @State private var alerts: AlertService
 
     init() {
         let container = PersistenceController.makeContainer()
@@ -18,6 +22,11 @@ struct ApexSignalsApp: App {
         let council = CouncilRunner(market: market, settings: settings)
         let portfolio = PortfolioStore(settings: settings)
         portfolio.attach(modelContext: container.mainContext)
+
+        let router = AppRouter()
+        let scanner = ScannerService(market: market, settings: settings)
+        let backtest = BacktestStore(market: market, settings: settings)
+        let alerts = AlertService(settings: settings)
 
         watchlist.onTickersUpdated = { [weak portfolio] tickers in
             portfolio?.updatePrices(from: tickers)
@@ -29,6 +38,10 @@ struct ApexSignalsApp: App {
         _watchlist = State(initialValue: watchlist)
         _council = State(initialValue: council)
         _portfolio = State(initialValue: portfolio)
+        _router = State(initialValue: router)
+        _scanner = State(initialValue: scanner)
+        _backtest = State(initialValue: backtest)
+        _alerts = State(initialValue: alerts)
     }
 
     var body: some Scene {
@@ -39,29 +52,26 @@ struct ApexSignalsApp: App {
                 .environment(watchlist)
                 .environment(council)
                 .environment(portfolio)
+                .environment(router)
+                .environment(scanner)
+                .environment(backtest)
+                .environment(alerts)
         }
         .modelContainer(modelContainer)
     }
 }
 
-enum AppTab: Hashable {
-    case markets, council, scanner, portfolio, settings
-}
-
-/// Navigation value for opening a chart from any list.
-struct ChartRoute: Hashable {
-    let symbol: String
-}
-
 struct RootView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(WatchlistStore.self) private var watchlist
+    @Environment(AppRouter.self) private var router
+    @Environment(AlertService.self) private var alerts
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selection: AppTab = .markets
     @State private var wentToBackground = false
 
     var body: some View {
-        TabView(selection: $selection) {
+        @Bindable var router = router
+        TabView(selection: $router.selectedTab) {
             Tab("Markets", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.markets) {
                 MarketsView()
             }
@@ -81,8 +91,9 @@ struct RootView: View {
         .tabBarMinimizeBehavior(.onScrollDown)
         .tint(Theme.accent)
         .preferredColorScheme(settings.theme.colorScheme)
-        .sensoryFeedback(.selection, trigger: selection) { _, _ in settings.haptics }
+        .sensoryFeedback(.selection, trigger: router.selectedTab) { _, _ in settings.haptics }
         .task { await watchlist.start() }
+        .task { await alerts.refreshAuthorizationStatus() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .background:
@@ -91,6 +102,7 @@ struct RootView: View {
             case .active where wentToBackground:
                 wentToBackground = false
                 Task { await watchlist.start() }
+                Task { await alerts.refreshAuthorizationStatus() }
             default:
                 break
             }

@@ -15,15 +15,27 @@ struct CouncilAnalysisResult: Sendable {
 final class CouncilRunner {
     @ObservationIgnored let market: MarketDataService
     @ObservationIgnored let settings: AppSettings
+    @ObservationIgnored let aiService: AICouncilService
+    @ObservationIgnored let secretStore: any SecretStore
 
-    /// Latest cached analysis per (symbol, market, timeframe).
+    /// Latest cached Quant analysis per (symbol, market, timeframe).
     private(set) var latestResults: [String: CouncilAnalysisResult] = [:]
     private(set) var isEvaluating: Set<String> = []
     private(set) var lastError: String?
 
-    init(market: MarketDataService, settings: AppSettings) {
+    /// Latest cached AI Council outcomes per (symbol, market, timeframe), kept separate from Quant baseline.
+    private(set) var latestAIOutcomes: [String: AICouncilOutcome] = [:]
+    private(set) var aiLoadingKeys: Set<String> = []
+    private(set) var aiErrors: [String: String] = [:]
+
+    init(market: MarketDataService,
+         settings: AppSettings,
+         aiService: AICouncilService = AICouncilService(),
+         secretStore: any SecretStore = KeychainSecretStore()) {
         self.market = market
         self.settings = settings
+        self.aiService = aiService
+        self.secretStore = secretStore
     }
 
     static func cacheKey(symbol: String, market: MarketType, timeframe: Timeframe) -> String {
@@ -38,6 +50,18 @@ final class CouncilRunner {
         cachedResult(symbol: symbol, market: market, timeframe: timeframe)?.signal
     }
 
+    func cachedAIOutcome(symbol: String, market: MarketType, timeframe: Timeframe) -> AICouncilOutcome? {
+        latestAIOutcomes[Self.cacheKey(symbol: symbol, market: market, timeframe: timeframe)]
+    }
+
+    func isAskingAI(symbol: String, market: MarketType, timeframe: Timeframe) -> Bool {
+        aiLoadingKeys.contains(Self.cacheKey(symbol: symbol, market: market, timeframe: timeframe))
+    }
+
+    func aiError(symbol: String, market: MarketType, timeframe: Timeframe) -> String? {
+        aiErrors[Self.cacheKey(symbol: symbol, market: market, timeframe: timeframe)]
+    }
+
     /// Latest signal for a symbol in the user's current market & default timeframe (for Markets badges).
     func latestSignal(for symbol: String) -> CouncilSignal? {
         cachedSignal(symbol: symbol, market: settings.marketType, timeframe: settings.defaultTimeframe)
@@ -46,8 +70,9 @@ final class CouncilRunner {
                 .max(by: { $0.signal.timestamp < $1.signal.timestamp })?.signal
     }
 
-    /// Runs a complete multi-timeframe evaluation for `(symbol, timeframe, market)`.
+    /// Runs a complete multi-timeframe Quant evaluation for `(symbol, timeframe, market)`.
     /// Pass `primaryCandles` when ChartViewModel already holds live candles to avoid redundant REST fetches.
+    /// Always 100% Quant-only (AI Council is strictly manual-trigger via `askAICouncil`).
     @discardableResult
     func evaluate(symbol: String,
                   timeframe: Timeframe,
@@ -111,5 +136,84 @@ final class CouncilRunner {
         latestResults[key] = result
         lastError = nil
         return result
+    }
+
+    /// Manual-only AI Council trigger ("Ask the Council"). Never auto-invoked on chart/tab load.
+    /// Preserves the Quant baseline in `latestResults` without clobbering it.
+    @discardableResult
+    func askAICouncil(symbol: String,
+                      timeframe: Timeframe,
+                      market marketType: MarketType,
+                      primaryCandles: [Candle]? = nil,
+                      baseline: CouncilAnalysisResult? = nil,
+                      weights: [Expert: Double] = [:],
+                      riskConfig: RiskConfig = .default,
+                      forceRefresh: Bool = false) async -> AICouncilOutcome? {
+        let key = Self.cacheKey(symbol: symbol, market: marketType, timeframe: timeframe)
+        guard !aiLoadingKeys.contains(key) else {
+            return latestAIOutcomes[key]
+        }
+
+        let provider = settings.aiProvider
+        let model = settings.model(for: provider)
+        let apiKey = (secretStore.get(provider.keychainAccount) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !apiKey.isEmpty else {
+            aiErrors[key] = AIError.missingAPIKey(provider).localizedDescription
+            return nil
+        }
+
+        aiLoadingKeys.insert(key)
+        aiErrors[key] = nil
+        defer { aiLoadingKeys.remove(key) }
+
+        let resolvedBaseline: CouncilAnalysisResult
+        if let provided = baseline {
+            resolvedBaseline = provided
+        } else if !forceRefresh, let cached = latestResults[key] {
+            resolvedBaseline = cached
+        } else if let computed = await evaluate(
+            symbol: symbol,
+            timeframe: timeframe,
+            market: marketType,
+            primaryCandles: primaryCandles,
+            weights: weights,
+            riskConfig: riskConfig
+        ) {
+            resolvedBaseline = computed
+        } else {
+            aiErrors[key] = lastError ?? "Unable to compute Quant baseline for \(Symbol.base(of: symbol))."
+            return nil
+        }
+
+        let cryptoPanicToken = secretStore.get(Keychain.Account.cryptoPanicToken)
+
+        do {
+            let outcome = try await aiService.evaluate(
+                symbol: symbol,
+                market: marketType,
+                timeframe: timeframe,
+                bundle: resolvedBaseline.bundle,
+                context: resolvedBaseline.context,
+                htfConfirmations: resolvedBaseline.signal.htfConfirmations,
+                quantBaseline: resolvedBaseline.signal,
+                enabledExperts: settings.enabledExperts,
+                weights: weights,
+                riskConfig: riskConfig,
+                provider: provider,
+                model: model,
+                apiKey: apiKey,
+                cryptoPanicToken: cryptoPanicToken,
+                forceRefresh: forceRefresh
+            )
+            latestAIOutcomes[key] = outcome
+            aiErrors[key] = nil
+            return outcome
+        } catch is CancellationError {
+            return nil
+        } catch {
+            aiErrors[key] = error.localizedDescription
+            return nil
+        }
     }
 }

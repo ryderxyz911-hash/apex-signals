@@ -29,6 +29,9 @@ final class AppSettings {
         static let paperStartingBalance = "paperStartingBalance"
         static let paperRiskPercent = "paperRiskPercent"
         static let showSignalOverlay = "showSignalOverlay"
+        static let localAlertsEnabled = "localAlertsEnabled"
+        static let telegramAlertsEnabled = "telegramAlertsEnabled"
+        static let alertMinConfidence = "alertMinConfidence"
     }
 
     var primaryExchange: ExchangeID { didSet { defaults.set(primaryExchange.rawValue, forKey: Key.primaryExchange) } }
@@ -64,6 +67,20 @@ final class AppSettings {
     var watchlist: [String] { didSet { defaults.set(watchlist, forKey: Key.watchlist) } }
     /// Phase 5. Stored now so the toggle position survives updates.
     var autoTradingEnabled: Bool { didSet { defaults.set(autoTradingEnabled, forKey: Key.autoTradingEnabled) } }
+    /// Incremented whenever Keychain entries change so SwiftUI views re-read Keychain status.
+    var credentialsVersion: Int = 0
+    var localAlertsEnabled: Bool { didSet { defaults.set(localAlertsEnabled, forKey: Key.localAlertsEnabled) } }
+    var telegramAlertsEnabled: Bool { didSet { defaults.set(telegramAlertsEnabled, forKey: Key.telegramAlertsEnabled) } }
+    var alertMinConfidence: Double {
+        didSet {
+            let clamped = alertMinConfidence.isFinite ? max(30.0, min(95.0, alertMinConfidence)) : 65.0
+            if alertMinConfidence != clamped {
+                alertMinConfidence = clamped
+                return
+            }
+            defaults.set(clamped, forKey: Key.alertMinConfidence)
+        }
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -110,6 +127,10 @@ final class AppSettings {
         let wl = defaults.stringArray(forKey: Key.watchlist) ?? []
         watchlist = wl.isEmpty ? Symbol.defaultWatchlist : wl
         autoTradingEnabled = bool(Key.autoTradingEnabled, false)
+        localAlertsEnabled = bool(Key.localAlertsEnabled, false)
+        telegramAlertsEnabled = bool(Key.telegramAlertsEnabled, false)
+        let rawMinConf = double(Key.alertMinConfidence, 65.0)
+        alertMinConfidence = rawMinConf.isFinite ? max(30.0, min(95.0, rawMinConf)) : 65.0
     }
 
     func isEnabled(_ expert: Expert) -> Bool { enabledExperts.contains(expert) }
@@ -135,6 +156,10 @@ final class AppSettings {
     func model(for provider: AIProvider) -> String { aiModels[provider] ?? provider.defaultModel }
 
     func setModel(_ model: String, for provider: AIProvider) { aiModels[provider] = model }
+
+    func bumpCredentialsVersion() {
+        credentialsVersion &+= 1
+    }
 
     /// Data sources in the order they should be tried.
     var dataSourceOrder: [ExchangeID] {

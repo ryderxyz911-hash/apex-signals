@@ -1,16 +1,22 @@
 import SwiftUI
 
-/// Live Expert Council tab: pick any watchlist coin + timeframe, view animated confidence gauge,
-/// multi-timeframe confirmation, Risk Manager veto/plan, derivatives sentiment, and expandable expert votes.
+/// Live Expert Council tab: evaluate any pair + timeframe with on-device Quant Council,
+/// optionally trigger on-demand AI Council debate + headlines, inspect Risk Manager plans,
+/// derivatives sentiment, and expandable expert votes.
 struct CouncilView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(CouncilRunner.self) private var council
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(WatchlistStore.self) private var watchlist
+    @Environment(AlertService.self) private var alerts
+    @Environment(AppRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedSymbol: String = "BTCUSDT"
     @State private var selectedTimeframe: Timeframe = .m15
+    @State private var selectedMarket: MarketType = .futures
     @State private var didSyncDefaults = false
+    @State private var lastAlertResult: AlertDispatchResult?
 
     private var availableSymbols: [String] {
         var list = watchlist.symbols
@@ -18,22 +24,60 @@ struct CouncilView: View {
         return list
     }
 
-    private var result: CouncilAnalysisResult? {
-        council.cachedResult(symbol: selectedSymbol, market: settings.marketType, timeframe: selectedTimeframe)
+    private var evaluationKey: String {
+        "\(selectedSymbol)-\(selectedTimeframe.rawValue)-\(selectedMarket.rawValue)"
     }
 
-    private var signal: CouncilSignal? { result?.signal }
+    private var quantResult: CouncilAnalysisResult? {
+        council.cachedResult(symbol: selectedSymbol, market: selectedMarket, timeframe: selectedTimeframe)
+    }
 
-    private var isEvaluating: Bool {
-        council.isEvaluating.contains(CouncilRunner.cacheKey(symbol: selectedSymbol,
-                                                             market: settings.marketType,
-                                                             timeframe: selectedTimeframe))
+    private var aiOutcome: AICouncilOutcome? {
+        council.cachedAIOutcome(symbol: selectedSymbol, market: selectedMarket, timeframe: selectedTimeframe)
+    }
+
+    private var showingAIOutcome: Bool {
+        settings.signalMode == .ai && aiOutcome != nil
+    }
+
+    private var displayedSignal: CouncilSignal? {
+        showingAIOutcome ? aiOutcome?.signal : quantResult?.signal
+    }
+
+    private var isEvaluatingQuant: Bool {
+        council.isEvaluating.contains(
+            CouncilRunner.cacheKey(symbol: selectedSymbol, market: selectedMarket, timeframe: selectedTimeframe)
+        )
+    }
+
+    private var isAskingAI: Bool {
+        council.isAskingAI(symbol: selectedSymbol, market: selectedMarket, timeframe: selectedTimeframe)
+    }
+
+    private var aiErrorMessage: String? {
+        council.aiError(symbol: selectedSymbol, market: selectedMarket, timeframe: selectedTimeframe)
+    }
+
+    private var hasAIKey: Bool {
+        _ = settings.credentialsVersion
+        return !(council.secretStore.get(settings.aiProvider.keychainAccount)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
     }
 
     private var hasOpenPaper: Bool {
         portfolio.openPositions.contains {
-            $0.symbol == selectedSymbol && $0.market == settings.marketType && $0.timeframe == selectedTimeframe
+            $0.symbol == selectedSymbol && $0.market == selectedMarket && $0.timeframe == selectedTimeframe
         }
+    }
+
+    private var engineBadgeStyle: EngineModeBadge.Style {
+        if settings.signalMode == .quant {
+            return .quant
+        }
+        if let ai = aiOutcome {
+            return .ai(provider: ai.provider, fromCache: ai.fromCache)
+        }
+        return hasAIKey ? .aiReady(provider: settings.aiProvider) : .aiKeyNeeded
     }
 
     var body: some View {
@@ -41,43 +85,18 @@ struct CouncilView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: Theme.Spacing.md) {
-                    pairSelectorCard
+                    pairSelectorBar
 
-                    SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
-                            HStack {
-                                Text("Signal engine").font(.subheadline.weight(.semibold))
-                                Spacer()
-                                if settings.signalMode == .ai {
-                                    PhaseBadge(phase: 3)
-                                } else {
-                                    Text("LIVE · ON-DEVICE")
-                                        .font(.caption2.weight(.heavy))
-                                        .foregroundStyle(Theme.up)
-                                        .padding(.horizontal, Theme.Spacing.sm)
-                                        .padding(.vertical, Theme.Spacing.xs)
-                                        .background(Theme.up.opacity(0.16), in: .capsule)
-                                }
-                            }
-                            Picker("Mode", selection: $settings.signalMode) {
-                                ForEach(SignalMode.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-                            Text(settings.signalMode == .quant
-                                 ? "All 7 quant experts + Risk Manager veto run locally with multi-timeframe confirmation."
-                                 : "AI Council (“Ask the Council” LLM debate + News expert) lands in Phase 3. Showing live Quant Council below.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+                    signalEngineCard(mode: $settings.signalMode)
 
-                    if let signal {
+                    if let signal = displayedSignal {
                         ConfidenceGaugeCard(
                             signal: signal,
-                            isEvaluating: isEvaluating,
+                            isEvaluating: isEvaluatingQuant || isAskingAI,
                             onPaperTrade: { portfolio.openPaperTrade(from: signal) },
                             hasOpenPaperTrade: hasOpenPaper
                         )
-                    } else if isEvaluating {
+                    } else if isEvaluatingQuant {
                         SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.xl) {
                             HStack(spacing: Theme.Spacing.md) {
                                 ProgressView()
@@ -92,7 +111,14 @@ struct CouncilView: View {
                         ErrorBanner(message: err) { Task { await evaluateNow() } }
                     }
 
-                    if let context = result?.context {
+                    if showingAIOutcome, let ai = aiOutcome {
+                        AIModeratorSummaryCard(outcome: ai)
+                        if !ai.headlines.isEmpty {
+                            NewsHeadlinesCard(headlines: ai.headlines)
+                        }
+                    }
+
+                    if let context = quantResult?.context {
                         MarketContextStrip(context: context)
                     }
 
@@ -109,8 +135,9 @@ struct CouncilView: View {
                     .padding(.top, Theme.Spacing.xs)
 
                     let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
+                    let activeMode: SignalMode = showingAIOutcome ? .ai : settings.signalMode
                     ForEach(Expert.allCases) { expert in
-                        let vote = signal?.votes.first(where: { $0.expert == expert })
+                        let vote = displayedSignal?.votes.first(where: { $0.expert == expert })
                         let stat = AdaptiveWeightEngine.stats(
                             for: expert,
                             symbol: selectedSymbol,
@@ -127,7 +154,7 @@ struct CouncilView: View {
                                               settings.setExpert(expert, enabled: newVal)
                                               Task { await evaluateNow() }
                                           }),
-                            mode: settings.signalMode
+                            mode: activeMode
                         )
                     }
 
@@ -142,7 +169,7 @@ struct CouncilView: View {
             .navigationTitle("Expert Council")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: ChartRoute(symbol: selectedSymbol)) {
+                    NavigationLink(value: ChartRoute(symbol: selectedSymbol, timeframe: selectedTimeframe, market: selectedMarket)) {
                         Image(systemName: "chart.xyaxis.line")
                     }
                     .accessibilityLabel("Open \(Symbol.base(of: selectedSymbol)) chart")
@@ -151,19 +178,46 @@ struct CouncilView: View {
                     Button { Task { await evaluateNow() } } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .disabled(isEvaluating)
+                    .disabled(isEvaluatingQuant)
                     .accessibilityLabel("Refresh Quant Council")
                 }
             }
             .navigationDestination(for: ChartRoute.self) { route in
-                ChartScreen(symbol: route.symbol, timeframe: selectedTimeframe, market: settings.marketType)
+                ChartScreen(
+                    symbol: route.symbol,
+                    timeframe: route.timeframe ?? selectedTimeframe,
+                    market: route.market ?? selectedMarket
+                )
             }
             .refreshable { await evaluateNow() }
-            .task(id: "\(selectedSymbol)-\(selectedTimeframe.rawValue)-\(settings.marketType.rawValue)") {
+            .onAppear {
+                applyPendingCouncilRequest()
+            }
+            .onChange(of: router.councilRequestNonce) { _, _ in
+                applyPendingCouncilRequest()
+            }
+            .onChange(of: settings.marketType) { _, newMarket in
+                selectedMarket = newMarket
+            }
+            .onChange(of: evaluationKey) { _, _ in
+                lastAlertResult = nil
+            }
+            .task(id: evaluationKey) {
                 if !didSyncDefaults {
                     didSyncDefaults = true
-                    selectedSymbol = watchlist.symbols.first ?? "BTCUSDT"
-                    selectedTimeframe = settings.defaultTimeframe
+                    let prevKey = evaluationKey
+                    if let req = router.consumeCouncilRequest() {
+                        selectedSymbol = req.symbol
+                        selectedTimeframe = req.timeframe ?? settings.defaultTimeframe
+                        selectedMarket = req.market ?? settings.marketType
+                    } else {
+                        selectedSymbol = watchlist.symbols.first ?? "BTCUSDT"
+                        selectedTimeframe = settings.defaultTimeframe
+                        selectedMarket = settings.marketType
+                    }
+                    if evaluationKey != prevKey {
+                        return
+                    }
                 }
                 await evaluateNow()
             }
@@ -172,26 +226,133 @@ struct CouncilView: View {
         }
     }
 
-    private var pairSelectorCard: some View {
+    private func signalEngineCard(mode: Binding<SignalMode>) -> some View {
+        SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    Text("Signal engine").font(.subheadline.weight(.semibold))
+                    Text(selectedMarket.shortLabel)
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, Theme.Spacing.sm)
+                        .padding(.vertical, 2)
+                        .background(Theme.surfaceElevated, in: .capsule)
+                    Spacer(minLength: Theme.Spacing.xs)
+                    EngineModeBadge(style: engineBadgeStyle)
+                }
+
+                Picker("Mode", selection: mode) {
+                    ForEach(SignalMode.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+                }
+                .pickerStyle(.segmented)
+
+                Text(settings.signalMode == .quant
+                     ? "All 7 quant experts + Risk Manager veto run on-device with multi-timeframe confirmation."
+                     : "Uses \(settings.aiProvider.title) (\(settings.model(for: settings.aiProvider))) + live crypto headlines on demand. Cached per candle close; Risk Manager veto always enforced.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if settings.signalMode == .ai {
+                    askAIButton
+
+                    if !hasAIKey {
+                        HStack(alignment: .center, spacing: Theme.Spacing.md) {
+                            Image(systemName: "key.fill")
+                                .foregroundStyle(Theme.amber)
+                                .accessibilityHidden(true)
+                            Text("Add your \(settings.aiProvider.title) API key in Settings to run AI Council.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: Theme.Spacing.xs)
+                            Button {
+                                router.openSettings()
+                            } label: {
+                                Text("Settings")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.glass)
+                        }
+                    }
+
+                    if let aiErr = aiErrorMessage {
+                        ErrorBanner(message: aiErr) {
+                            Task { await askAINow(forceRefresh: true) }
+                        }
+                    }
+                }
+
+                if let alertRes = lastAlertResult {
+                    AlertDispatchStatusRow(result: alertRes)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var askAIButton: some View {
+        let buttonLabel = HStack(spacing: Theme.Spacing.sm) {
+            if isAskingAI {
+                ProgressView().controlSize(.small)
+                Text("Consulting \(settings.aiProvider.shortLabel)…")
+                    .font(.subheadline.weight(.bold))
+            } else {
+                Image(systemName: aiOutcome == nil ? "sparkles" : "arrow.clockwise")
+                    .font(.subheadline.weight(.bold))
+                Text(aiOutcome == nil ? "Ask the Council" : "Re-ask Council (Fresh)")
+                    .font(.subheadline.weight(.bold))
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+
+        if aiOutcome == nil {
+            Button {
+                Task { await askAINow(forceRefresh: false) }
+            } label: {
+                buttonLabel
+            }
+            .buttonStyle(.glassProminent)
+            .tint(Theme.violet)
+            .disabled(isAskingAI || !hasAIKey)
+        } else {
+            Button {
+                Task { await askAINow(forceRefresh: true) }
+            } label: {
+                buttonLabel
+            }
+            .buttonStyle(.glass)
+            .disabled(isAskingAI || !hasAIKey)
+        }
+    }
+
+    private var pairSelectorBar: some View {
         VStack(spacing: Theme.Spacing.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
                 GlassEffectContainer(spacing: Theme.Spacing.sm) {
                     HStack(spacing: Theme.Spacing.sm) {
                         ForEach(availableSymbols, id: \.self) { sym in
+                            let cached = council.cachedSignal(symbol: sym, market: selectedMarket, timeframe: selectedTimeframe)
                             Button {
-                                withAnimation(.snappy(duration: 0.22)) { selectedSymbol = sym }
+                                if reduceMotion {
+                                    selectedSymbol = sym
+                                } else {
+                                    withAnimation(.snappy(duration: 0.22)) { selectedSymbol = sym }
+                                }
                             } label: {
                                 HStack(spacing: Theme.Spacing.xs) {
                                     Text(Symbol.base(of: sym)).font(.subheadline.weight(.bold))
-                                    if let cached = council.cachedSignal(symbol: sym, market: settings.marketType, timeframe: selectedTimeframe),
-                                       cached.side != .neutral {
-                                        Circle()
-                                            .fill(cached.accentColor)
-                                            .frame(width: 8, height: 8)
+                                    if let cached, cached.side != .neutral || cached.isVetoed {
+                                        Image(systemName: cached.isVetoed ? "hand.raised.fill" : cached.side.icon)
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(sym == selectedSymbol ? Color.black : cached.accentColor)
+                                            .accessibilityHidden(true)
                                     }
                                 }
                             }
                             .buttonStyle(GlassChipStyle(selected: sym == selectedSymbol))
+                            .accessibilityLabel(pairChipAccessibilityLabel(for: sym, cached: cached))
                         }
                     }
                     .padding(.horizontal, Theme.Spacing.xs)
@@ -203,29 +364,72 @@ struct CouncilView: View {
         }
     }
 
+    private func pairChipAccessibilityLabel(for sym: String, cached: CouncilSignal?) -> String {
+        let base = Symbol.base(of: sym)
+        guard let cached else { return base }
+        if cached.isVetoed { return "\(base), vetoed signal" }
+        if cached.side == .neutral { return base }
+        return "\(base), \(cached.side.label), \(Int(cached.confidence.rounded())) percent confidence"
+    }
+
+    private func applyPendingCouncilRequest() {
+        guard let req = router.consumeCouncilRequest() else { return }
+        didSyncDefaults = true
+        selectedSymbol = req.symbol
+        if let tf = req.timeframe { selectedTimeframe = tf }
+        if let m = req.market { selectedMarket = m }
+    }
+
+    /// Strictly Quant-only (NEVER calls `askAICouncil`).
     private func evaluateNow() async {
         let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
         if let res = await council.evaluate(
             symbol: selectedSymbol,
             timeframe: selectedTimeframe,
-            market: settings.marketType,
+            market: selectedMarket,
             weights: weights
         ) {
             portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
+            if res.signal.isActionable {
+                lastAlertResult = await alerts.handleSignal(res.signal)
+            }
+        }
+    }
+
+    /// Strictly manual trigger from "Ask the Council" button.
+    private func askAINow(forceRefresh: Bool) async {
+        let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
+        if let outcome = await council.askAICouncil(
+            symbol: selectedSymbol,
+            timeframe: selectedTimeframe,
+            market: selectedMarket,
+            weights: weights,
+            forceRefresh: forceRefresh
+        ) {
+            portfolio.recordSignal(outcome.signal, allowAutoPaperTrade: true)
+            if outcome.signal.isActionable {
+                lastAlertResult = await alerts.handleSignal(outcome.signal)
+            }
         }
     }
 }
 
-#Preview {
-    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview-council")!)
+#Preview("Expert Council") {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.council") ?? .standard)
     let market = MarketDataService(settings: settings)
     let watchlist = WatchlistStore(market: market, settings: settings)
-    let council = CouncilRunner(market: market, settings: settings)
+    let store = InMemorySecretStore(initial: [AIProvider.gemini.keychainAccount: "AIza-preview-key"])
+    let council = CouncilRunner(market: market, settings: settings, secretStore: store)
     let portfolio = PortfolioStore(settings: settings)
+    let alerts = AlertService(settings: settings, secretStore: store)
+    let router = AppRouter()
     CouncilView()
         .environment(settings)
         .environment(market)
         .environment(watchlist)
         .environment(council)
         .environment(portfolio)
+        .environment(alerts)
+        .environment(router)
+        .preferredColorScheme(.dark)
 }

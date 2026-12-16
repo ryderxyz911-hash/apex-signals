@@ -162,7 +162,7 @@ enum PaperTradingEngine {
         let ts = closed.closedAt ?? Date()
 
         return closed.entryVotes.compactMap { vote in
-            guard vote.isActive, !vote.expert.hasVeto, !vote.expert.aiOnly, vote.bias != .neutral else { return nil }
+            guard vote.isActive, !vote.expert.hasVeto, vote.bias != .neutral else { return nil }
             let agreedWithTrade = (vote.bias == closed.side)
             let expertWon = (agreedWithTrade == tradeWon)
             let attributedR = agreedWithTrade ? closed.rMultiple : -closed.rMultiple

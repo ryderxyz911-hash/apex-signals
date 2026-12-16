@@ -47,6 +47,7 @@ enum Theme {
         static let lg: CGFloat = 16
         static let xl: CGFloat = 20
         static let xxl: CGFloat = 24
+        static let xxxl: CGFloat = 32
     }
 
     // Concentric corner radii (outer = inner + padding)
@@ -273,11 +274,37 @@ struct ErrorBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 if let retry {
-                    Button("Retry", action: retry)
-                        .buttonStyle(.glass)
-                        .controlSize(.small)
+                    Button(action: retry) {
+                        Text("Retry")
+                            .font(.footnote.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
                 }
             }
         }
+    }
+}
+
+// MARK: - Control-Layer Glass Chip Style (Shared)
+
+/// Native iOS 27 Liquid Glass pill chip style. Always use inside `GlassEffectContainer`
+/// (outside scrolling data rows/cells) for coherent blending and >= 44x44pt hit targets.
+struct GlassChipStyle: ButtonStyle {
+    let selected: Bool
+    var tint: Color = Theme.accent
+    var selectedForeground: Color = .black
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, Theme.Spacing.md)
+            .frame(minWidth: 44, minHeight: 44)
+            .foregroundStyle(selected ? selectedForeground : Color.primary)
+            .contentShape(.capsule)
+            .glassEffect(
+                selected ? .regular.tint(tint).interactive() : .regular.interactive(),
+                in: .capsule
+            )
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
     }
 }

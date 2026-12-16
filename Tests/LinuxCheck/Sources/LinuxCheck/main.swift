@@ -44,6 +44,7 @@ check("Confirm TFs 30m", Timeframe.m30.confirmationTimeframes == [.h1, .h4], "\(
 runMilestone2IndicatorTests()
 runMilestone3CouncilTests()
 await runMilestone5PaperAndWeightsTests()
+await runPhase3Tests()
 
 // MARK: - Milestone 1: Offline parsers for Binance / Bybit / OKX derivatives & Fear & Greed
 do {

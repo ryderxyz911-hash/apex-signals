@@ -91,7 +91,11 @@ struct MarketsView: View {
                 await scanWatchlist()
             }
             .navigationDestination(for: ChartRoute.self) { route in
-                ChartScreen(symbol: route.symbol, timeframe: settings.defaultTimeframe, market: settings.marketType)
+                ChartScreen(
+                    symbol: route.symbol,
+                    timeframe: route.timeframe ?? settings.defaultTimeframe,
+                    market: route.market ?? settings.marketType
+                )
             }
             .sheet(isPresented: $showAdd) {
                 AddSymbolSheet()

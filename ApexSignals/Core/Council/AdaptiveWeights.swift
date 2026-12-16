@@ -93,7 +93,7 @@ enum AdaptiveWeightEngine {
         var out: [Expert: Double] = [:]
         for expert in Expert.allCases {
             let manual = max(0.0, min(2.0, manualWeights[expert] ?? 1.0))
-            if useAdaptive && !expert.hasVeto && !expert.aiOnly {
+            if useAdaptive && !expert.hasVeto {
                 let adaptive = stats(for: expert, symbol: symbol, timeframe: timeframe, samples: samples).multiplier
                 out[expert] = max(0.0, min(2.5, adaptive * manual))
             } else {
@@ -113,8 +113,8 @@ enum AdaptiveWeightEngine {
         return scoringExperts.map { expert in
             let s = stats(for: expert, symbol: symbol, timeframe: timeframe, samples: samples)
             let manual = max(0.0, min(2.0, manualWeights[expert] ?? 1.0))
-            let adaptive = expert.aiOnly ? 1.0 : s.multiplier
-            let eff = (useAdaptive && !expert.aiOnly) ? max(0.0, min(2.5, adaptive * manual)) : manual
+            let adaptive = s.multiplier
+            let eff = useAdaptive ? max(0.0, min(2.5, adaptive * manual)) : manual
             return ExpertLeaderboardEntry(
                 expert: expert,
                 sampleCount: s.sampleCount,

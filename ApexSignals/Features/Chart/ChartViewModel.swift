@@ -22,6 +22,12 @@ final class ChartViewModel {
     private(set) var context: MarketContext?
     private(set) var isEvaluatingCouncil = false
 
+    private(set) var quantSignal: CouncilSignal?
+    private(set) var aiOutcome: AICouncilOutcome?
+    private(set) var isAskingAI = false
+    private(set) var aiError: String?
+    private(set) var lastAlertResult: AlertDispatchResult?
+
     /// Increments on every full history load; chart engines redraw everything.
     private(set) var revision = 0
     /// Increments on every live update; chart engines patch the last bar.
@@ -32,6 +38,7 @@ final class ChartViewModel {
     @ObservationIgnored private var service: MarketDataService?
     @ObservationIgnored private var council: CouncilRunner?
     @ObservationIgnored private var portfolio: PortfolioStore?
+    @ObservationIgnored private var alerts: AlertService?
     @ObservationIgnored private var councilTask: Task<Void, Never>?
 
     init(symbol: String, timeframe: Timeframe, market: MarketType) {
@@ -40,15 +47,24 @@ final class ChartViewModel {
         self.market = market
     }
 
-    func attach(_ service: MarketDataService, council: CouncilRunner? = nil, portfolio: PortfolioStore? = nil) {
+    func attach(_ service: MarketDataService,
+                council: CouncilRunner? = nil,
+                portfolio: PortfolioStore? = nil,
+                alerts: AlertService? = nil) {
         self.service = service
         self.council = council
         self.portfolio = portfolio
-        if let cached = council?.cachedResult(symbol: symbol, market: market, timeframe: timeframe) {
-            self.signal = cached.signal
-            self.context = cached.context
-            self.signalRevision += 1
-        }
+        self.alerts = alerts
+
+        let cachedQuant = council?.cachedResult(symbol: symbol, market: market, timeframe: timeframe)
+        let cachedAI = council?.cachedAIOutcome(symbol: symbol, market: market, timeframe: timeframe)
+        self.quantSignal = cachedQuant?.signal
+        self.aiOutcome = cachedAI
+        self.context = cachedQuant?.context
+        self.aiError = council?.aiError(symbol: symbol, market: market, timeframe: timeframe)
+        self.lastAlertResult = nil
+        self.signal = cachedAI?.signal ?? cachedQuant?.signal
+        self.signalRevision += 1
     }
 
     var last: Candle? { candles.last }
@@ -130,6 +146,43 @@ final class ChartViewModel {
         await evaluateCouncil()
     }
 
+    /// Manual-only trigger ("Ask the Council"). Never invoked during chart load or timeframe switches.
+    @discardableResult
+    func askAICouncil(forceRefresh: Bool = false) async -> AICouncilOutcome? {
+        guard let council else { return nil }
+        guard !isAskingAI else { return aiOutcome }
+        isAskingAI = true
+        aiError = nil
+        defer { isAskingAI = false }
+
+        let weights = portfolio?.effectiveWeights(symbol: symbol, timeframe: timeframe) ?? [:]
+        let outcome = await council.askAICouncil(
+            symbol: symbol,
+            timeframe: timeframe,
+            market: market,
+            primaryCandles: candles.count >= 30 ? candles : nil,
+            weights: weights,
+            forceRefresh: forceRefresh
+        )
+        if let outcome {
+            aiOutcome = outcome
+            aiError = nil
+            signal = outcome.signal
+            if let cachedQuant = council.cachedResult(symbol: symbol, market: market, timeframe: timeframe) {
+                quantSignal = cachedQuant.signal
+                context = cachedQuant.context
+            }
+            portfolio?.recordSignal(outcome.signal, allowAutoPaperTrade: true)
+            signalRevision += 1
+            if outcome.signal.isActionable {
+                lastAlertResult = await alerts?.handleSignal(outcome.signal)
+            }
+        } else {
+            aiError = council.aiError(symbol: symbol, market: market, timeframe: timeframe)
+        }
+        return outcome
+    }
+
     private func scheduleCouncilEvaluation() {
         councilTask?.cancel()
         councilTask = Task { [weak self] in
@@ -149,10 +202,16 @@ final class ChartViewModel {
             primaryCandles: candles,
             weights: weights
         ) {
-            signal = result.signal
+            quantSignal = result.signal
             context = result.context
+            if aiOutcome == nil {
+                signal = result.signal
+                signalRevision += 1
+            }
             portfolio?.recordSignal(result.signal, allowAutoPaperTrade: true)
-            signalRevision += 1
+            if result.signal.isActionable {
+                lastAlertResult = await alerts?.handleSignal(result.signal)
+            }
         }
     }
 

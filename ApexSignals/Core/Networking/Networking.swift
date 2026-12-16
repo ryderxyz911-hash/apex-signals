@@ -3,8 +3,9 @@ import Foundation
 import FoundationNetworking
 #endif
 
-enum APIError: LocalizedError {
+enum APIError: LocalizedError, Sendable {
     case badStatus(Int, String)
+    case httpStatus(Int, host: String, body: String)
     case decoding(String)
     case invalidURL
     case unsupported(String)
@@ -17,6 +18,16 @@ enum APIError: LocalizedError {
                 return "\(host) is blocked in your region (HTTP \(code))."
             }
             return "\(host) returned HTTP \(code)."
+        case .httpStatus(let code, let host, let body):
+            let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                if code == 451 || code == 403 {
+                    return "\(host) is blocked in your region (HTTP \(code))."
+                }
+                return "\(host) returned HTTP \(code)."
+            }
+            let snippet = trimmed.count > 240 ? String(trimmed.prefix(240)) + "..." : trimmed
+            return "\(host) returned HTTP \(code): \(snippet)"
         case .decoding(let what): return "Could not read \(what) data."
         case .invalidURL: return "Invalid request URL."
         case .unsupported(let what): return "\(what) is not available on this exchange."
@@ -26,9 +37,38 @@ enum APIError: LocalizedError {
 
     /// Region blocks should immediately trigger the next fallback source.
     var isRegionBlock: Bool {
-        if case .badStatus(let code, _) = self { return code == 451 || code == 403 }
-        return false
+        switch self {
+        case .badStatus(let code, _), .httpStatus(let code, _, _):
+            return code == 451 || code == 403
+        default:
+            return false
+        }
     }
+}
+
+/// Injectable HTTP transport returning raw `(data, statusCode)` for all HTTP responses
+/// without throwing on non-2xx status codes so clients can inspect provider error payloads.
+protocol HTTPTransport: Sendable {
+    func send(_ request: URLRequest) async throws -> (Data, Int)
+}
+
+struct URLSessionTransport: HTTPTransport {
+    let session: URLSession
+
+    init(session: URLSession = HTTP.session) {
+        self.session = session
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw APIError.decoding("HTTP")
+        }
+        return (data, http.statusCode)
+    }
+
+    static let standard = URLSessionTransport(session: HTTP.session)
+    static let ai = URLSessionTransport(session: HTTP.aiSession)
 }
 
 enum HTTP {
@@ -40,6 +80,14 @@ enum HTTP {
         return URLSession(configuration: config)
     }()
 
+    static let aiSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 90
+        config.httpAdditionalHeaders = ["User-Agent": "ApexSignals/0.3"]
+        return URLSession(configuration: config)
+    }()
+
     static func get(_ url: URL) async throws -> Data {
         let (data, response) = try await session.data(from: url)
         guard let http = response as? HTTPURLResponse else { throw APIError.decoding("HTTP") }
@@ -47,6 +95,15 @@ enum HTTP {
             throw APIError.badStatus(http.statusCode, url.host ?? "server")
         }
         return data
+    }
+
+    static func request(_ request: URLRequest, session: URLSession = HTTP.session) async throws -> (Data, Int) {
+        let (data, status) = try await URLSessionTransport(session: session).send(request)
+        guard (200..<300).contains(status) else {
+            let body = String(data: data.prefix(4096), encoding: .utf8) ?? ""
+            throw APIError.httpStatus(status, host: request.url?.host ?? "server", body: body)
+        }
+        return (data, status)
     }
 
     static func json(_ url: URL) async throws -> Any {

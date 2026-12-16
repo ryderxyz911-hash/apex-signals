@@ -4,11 +4,25 @@ struct SettingsView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(MarketDataService.self) private var market
     @Environment(PortfolioStore.self) private var portfolio
+    @Environment(AlertService.self) private var alerts
 
     private let balanceChoices: [Double] = [1_000, 5_000, 10_000, 25_000, 100_000]
 
+    private var alertsSummary: String {
+        let pct = Int(settings.alertMinConfidence.rounded())
+        switch (settings.localAlertsEnabled, settings.telegramAlertsEnabled) {
+        case (true, true): return "Local & Telegram · ≥\(pct)%"
+        case (true, false): return "Local · ≥\(pct)%"
+        case (false, true): return "Telegram · ≥\(pct)%"
+        case (false, false): return "Off"
+        }
+    }
+
     var body: some View {
         @Bindable var settings = settings
+        let _ = settings.credentialsVersion
+        let hasActiveAIKey = alerts.secretStore.has(settings.aiProvider.keychainAccount)
+
         NavigationStack {
             Form {
                 Section {
@@ -18,7 +32,11 @@ struct SettingsView: View {
                     NavigationLink {
                         ExpertsSettingsView()
                     } label: {
-                        LabeledContent("Experts & Weights", value: "\(settings.enabledExperts.count) of \(Expert.allCases.count)")
+                        LabeledContent("Experts & Weights") {
+                            Text("\(settings.enabledExperts.count) of \(Expert.allCases.count)")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Toggle("Adaptive weights (last 50)", isOn: $settings.useAdaptiveWeights)
                 } header: {
@@ -31,12 +49,38 @@ struct SettingsView: View {
                     NavigationLink {
                         AIProvidersView()
                     } label: {
-                        LabeledContent("Provider", value: settings.aiProvider.title)
+                        LabeledContent("Provider") {
+                            HStack(spacing: Theme.Spacing.xs) {
+                                Text(settings.aiProvider.title)
+                                Image(systemName: hasActiveAIKey ? "checkmark.seal.fill" : "key.slash")
+                                    .font(.caption)
+                                    .foregroundStyle(hasActiveAIKey ? Theme.up : Theme.amber)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("AI Provider, \(settings.aiProvider.title), \(hasActiveAIKey ? "API key stored" : "API key missing")")
                     }
                 } header: {
                     Text("AI Council")
                 } footer: {
                     Text("The AI Council only runs when you tap “Ask the Council”, which keeps API costs low. Keys are stored in the iOS Keychain.")
+                }
+
+                Section {
+                    NavigationLink {
+                        AlertsSettingsView()
+                    } label: {
+                        LabeledContent("Signal alerts") {
+                            Text(alertsSummary)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Alerts")
+                } footer: {
+                    Text("Get notified locally or via Telegram Bot when actionable signals exceed your confidence threshold.")
                 }
 
                 Section {
@@ -78,11 +122,17 @@ struct SettingsView: View {
                 Section {
                     Toggle("Auto paper trade signals", isOn: $settings.autoPaperTrade)
                     Stepper(value: $settings.paperRiskPercent, in: 0.5...5.0, step: 0.5) {
-                        LabeledContent("Risk per trade", value: String(format: "%.1f%%", settings.paperRiskPercent))
+                        LabeledContent("Risk per trade") {
+                            Text(String(format: "%.1f%%", settings.paperRiskPercent))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Picker("Starting balance", selection: $settings.paperStartingBalance) {
                         ForEach(balanceChoices, id: \.self) { val in
-                            Text("$" + Format.compact(val)).tag(val)
+                            Text("$" + Format.compact(val))
+                                .monospacedDigit()
+                                .tag(val)
                         }
                     }
                     .onChange(of: settings.paperStartingBalance) { _, _ in
@@ -102,7 +152,11 @@ struct SettingsView: View {
                 }
 
                 Section("About") {
-                    LabeledContent("Version", value: Bundle.main.appVersion)
+                    LabeledContent("Version") {
+                        Text(Bundle.main.appVersion)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
                     NavigationLink("Risk disclaimer") { DisclaimerView() }
                     Link(destination: URL(string: "https://www.tradingview.com/lightweight-charts/")!) {
                         LabeledContent("Charts", value: "TradingView Lightweight Charts™")
@@ -112,6 +166,9 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(AppBackground())
             .navigationTitle("Settings")
+            .task {
+                await alerts.refreshAuthorizationStatus()
+            }
         }
     }
 }
@@ -175,6 +232,8 @@ struct ExpertsSettingsView: View {
                                 set: { settings.setManualWeight($0, for: expert) }
                             ), in: 0.0...2.0, step: 0.1)
                             .tint(Theme.accent)
+                            .accessibilityLabel("\(expert.name) manual weight")
+                            .accessibilityValue(String(format: "%.1f times", settings.manualWeight(for: expert)))
 
                             HStack {
                                 if let wr = stat.rawWinRate {
@@ -202,11 +261,11 @@ struct ExpertsSettingsView: View {
 
 struct AIProvidersView: View {
     @Environment(AppSettings.self) private var settings
-    @State private var keys: [AIProvider: String] = [:]
-    @State private var saved: AIProvider?
 
     var body: some View {
         @Bindable var settings = settings
+        let _ = settings.credentialsVersion
+
         Form {
             Section("Active provider") {
                 Picker("Provider", selection: $settings.aiProvider) {
@@ -215,52 +274,279 @@ struct AIProvidersView: View {
                 .pickerStyle(.inline)
                 .labelsHidden()
             }
+
             ForEach(AIProvider.allCases) { provider in
-                Section {
-                    SecureField(provider.keyHint, text: Binding(
-                        get: { keys[provider] ?? "" },
-                        set: { keys[provider] = $0 }))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                    TextField("Model", text: Binding(
-                        get: { settings.model(for: provider) },
-                        set: { settings.setModel($0, for: provider) }))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    HStack {
-                        Button("Save key") {
-                            Keychain.set(keys[provider]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-                                         for: provider.keychainAccount)
-                            saved = provider
-                        }
+                AIProviderConfigSection(provider: provider)
+            }
+
+            CryptoPanicTokenSection()
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .background(AppBackground())
+        .navigationTitle("AI Providers")
+    }
+}
+
+private struct AIProviderConfigSection: View {
+    let provider: AIProvider
+
+    @Environment(AppSettings.self) private var settings
+    @Environment(AlertService.self) private var alerts
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var keyText: String = ""
+    @State private var saveError: String? = nil
+    @State private var saveSuccess: Bool = false
+    @State private var showDeleteConfirmation: Bool = false
+    @State private var didLoad: Bool = false
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { settings.model(for: provider) },
+            set: { settings.setModel($0, for: provider) }
+        )
+    }
+
+    var body: some View {
+        let _ = settings.credentialsVersion
+        let isStored = alerts.secretStore.has(provider.keychainAccount)
+        let isActive = settings.aiProvider == provider
+
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text("API Key")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                SecureField(provider.keyHint, text: $keyText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.password)
+                    .submitLabel(.done)
+                    .font(.body.monospaced())
+                    .accessibilityLabel("\(provider.title) API Key")
+            }
+
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text("Model")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                TextField(provider.defaultModel, text: modelBinding)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .font(.body.monospaced())
+                    .onSubmit { normalizeModel() }
+                    .accessibilityLabel("\(provider.title) Model")
+            }
+
+            HStack(spacing: Theme.Spacing.md) {
+                if isActive {
+                    saveButton
                         .buttonStyle(.glassProminent)
-                        Spacer()
-                        if Keychain.has(provider.keychainAccount) {
-                            Label(saved == provider ? "Saved" : "Key stored", systemImage: "checkmark.seal.fill")
-                                .font(.caption).foregroundStyle(Theme.up)
-                            Button(role: .destructive) {
-                                Keychain.delete(provider.keychainAccount)
-                                keys[provider] = ""
-                                saved = nil
-                            } label: {
-                                Image(systemName: "trash")
-                                    .frame(minWidth: 44, minHeight: 44)
-                            }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Delete \(provider.title) API key")
-                        }
+                } else {
+                    saveButton
+                        .buttonStyle(.glass)
+                }
+
+                Spacer()
+
+                if isStored {
+                    Label(saveSuccess ? "Saved" : "Key stored", systemImage: "checkmark.seal.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.up)
+
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                } header: {
-                    Text(provider.title)
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Delete \(provider.title) API key")
+                }
+            }
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.down)
+            }
+        } header: {
+            HStack {
+                Text(provider.title)
+                if isActive {
+                    Text("ACTIVE")
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(Theme.accent)
                 }
             }
         }
-        .scrollContentBackground(.hidden)
-        .background(AppBackground())
-        .navigationTitle("AI Providers")
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: saveError)
         .onAppear {
-            for p in AIProvider.allCases { keys[p] = Keychain.get(p.keychainAccount) ?? "" }
+            guard !didLoad else { return }
+            keyText = alerts.secretStore.get(provider.keychainAccount) ?? ""
+            didLoad = true
+        }
+        .onChange(of: keyText) { _, _ in
+            saveSuccess = false
+        }
+        .confirmationDialog("Delete \(provider.title) API key?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
+            Button("Delete Key", role: .destructive) {
+                alerts.secretStore.delete(provider.keychainAccount)
+                keyText = ""
+                saveSuccess = false
+                saveError = nil
+                settings.bumpCredentialsVersion()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes your \(provider.title) API key from the iOS Keychain.")
+        }
+    }
+
+    private var saveButton: some View {
+        Button {
+            saveKey()
+        } label: {
+            Text("Save Key")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+    }
+
+    private func normalizeModel() {
+        let trimmed = settings.model(for: provider).trimmingCharacters(in: .whitespacesAndNewlines)
+        settings.setModel(trimmed.isEmpty ? provider.defaultModel : trimmed, for: provider)
+    }
+
+    private func saveKey() {
+        let trimmed = keyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            saveSuccess = false
+            saveError = "Enter a \(provider.title) API key before saving."
+            return
+        }
+        normalizeModel()
+        if alerts.secretStore.set(trimmed, for: provider.keychainAccount) {
+            keyText = trimmed
+            saveError = nil
+            saveSuccess = true
+            settings.bumpCredentialsVersion()
+        } else {
+            saveSuccess = false
+            saveError = "Could not save \(provider.title) key to the iOS Keychain."
+        }
+    }
+}
+
+private struct CryptoPanicTokenSection: View {
+    @Environment(AppSettings.self) private var settings
+    @Environment(AlertService.self) private var alerts
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var tokenText: String = ""
+    @State private var saveError: String? = nil
+    @State private var saveSuccess: Bool = false
+    @State private var showDeleteConfirmation: Bool = false
+    @State private var didLoad: Bool = false
+
+    var body: some View {
+        let _ = settings.credentialsVersion
+        let isStored = alerts.secretStore.has(Keychain.Account.cryptoPanicToken)
+
+        Section {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                Text("CryptoPanic API Token")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                SecureField("Optional auth token", text: $tokenText)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.password)
+                    .submitLabel(.done)
+                    .font(.body.monospaced())
+                    .accessibilityLabel("CryptoPanic API Token")
+            }
+
+            HStack(spacing: Theme.Spacing.md) {
+                Button {
+                    saveToken()
+                } label: {
+                    Text("Save Token")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.glass)
+
+                Spacer()
+
+                if isStored {
+                    Label(saveSuccess ? "Saved" : "Token stored", systemImage: "checkmark.seal.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.up)
+
+                    Button(role: .destructive) {
+                        showDeleteConfirmation = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Delete CryptoPanic API token")
+                }
+            }
+
+            if let saveError {
+                Label(saveError, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.down)
+            }
+        } header: {
+            Text("Crypto News (Optional)")
+        } footer: {
+            Text("Used by the News expert in AI Council mode. If left blank or unavailable, Apex automatically falls back to CoinDesk and Cointelegraph RSS feeds.")
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: saveError)
+        .onAppear {
+            guard !didLoad else { return }
+            tokenText = alerts.secretStore.get(Keychain.Account.cryptoPanicToken) ?? ""
+            didLoad = true
+        }
+        .onChange(of: tokenText) { _, _ in
+            saveSuccess = false
+        }
+        .confirmationDialog("Delete CryptoPanic API token?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
+            Button("Delete Token", role: .destructive) {
+                alerts.secretStore.delete(Keychain.Account.cryptoPanicToken)
+                tokenText = ""
+                saveSuccess = false
+                saveError = nil
+                settings.bumpCredentialsVersion()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes your CryptoPanic API token from the iOS Keychain.")
+        }
+    }
+
+    private func saveToken() {
+        let trimmed = tokenText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            saveSuccess = false
+            saveError = "Enter a CryptoPanic API token before saving."
+            return
+        }
+        if alerts.secretStore.set(trimmed, for: Keychain.Account.cryptoPanicToken) {
+            tokenText = trimmed
+            saveError = nil
+            saveSuccess = true
+            settings.bumpCredentialsVersion()
+        } else {
+            saveSuccess = false
+            saveError = "Could not save CryptoPanic token to the iOS Keychain."
         }
     }
 }
@@ -291,4 +577,34 @@ extension Bundle {
         let b = infoDictionary?["CFBundleVersion"] as? String ?? "0"
         return "\(v) (\(b))"
     }
+}
+
+#Preview("Settings") {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.settings") ?? .standard)
+    let market = MarketDataService(settings: settings)
+    let portfolio = PortfolioStore(settings: settings)
+    let previewStore = InMemorySecretStore(initial: [
+        AIProvider.gemini.keychainAccount: "AIza-preview-key"
+    ])
+    let alerts = AlertService(settings: settings, secretStore: previewStore)
+    SettingsView()
+        .environment(settings)
+        .environment(market)
+        .environment(portfolio)
+        .environment(alerts)
+        .preferredColorScheme(.dark)
+}
+
+#Preview("AI Providers") {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.aiproviders") ?? .standard)
+    let previewStore = InMemorySecretStore(initial: [
+        AIProvider.gemini.keychainAccount: "AIza-preview-key"
+    ])
+    let alerts = AlertService(settings: settings, secretStore: previewStore)
+    NavigationStack {
+        AIProvidersView()
+    }
+    .environment(settings)
+    .environment(alerts)
+    .preferredColorScheme(.dark)
 }

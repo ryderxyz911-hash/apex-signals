@@ -2,8 +2,9 @@
 
 ## Current Status
 - **Phase 1 (`v0.1.0`)**: Published on GitHub Releases (`ApexSignals.ipa`, compiled on `xcode-27` / Xcode 27.2 / iOS 27.2 SDK).
-- **Phase 2 (`v0.2.0`)**: Complete — futures & sentiment feeds, pure-Swift indicator & SMC engine, 7 Quant experts + Risk Manager veto, multi-timeframe confirmation, SwiftData persistence, paper trading + adaptive rolling-50 weights, chart Entry/SL/TP overlays, live Council/Portfolio/Settings UI (`Tests/LinuxCheck` passes 109/109 checks).
-- **Next**: Phase 3 (`v0.3.0`) — AI Council ("Ask the Council"), historical backtester, Top-50 Quant setup scanner, and local + Telegram Bot alerts.
+- **Phase 2 (`v0.2.0`)**: Published on GitHub Releases (`ApexSignals.ipa`) — futures & sentiment feeds, pure-Swift indicator & SMC engine, 7 Quant experts + Risk Manager veto, multi-timeframe confirmation, SwiftData persistence, paper trading + adaptive rolling-50 weights, chart Entry/SL/TP overlays, live Council/Portfolio/Settings UI.
+- **Phase 3 (`v0.3.0`)**: Complete — unified 4-provider AI Council (`Gemini`, `OpenAI`, `Anthropic Claude`, `OpenRouter`) with live crypto headlines (`CryptoPanic` + CoinDesk/Cointelegraph RSS fallback), manual-only `"Ask the Council"` trigger cached per candle close, mandatory `RiskManager` pass-through, paginated historical candle fetcher & pure-Swift bar-by-bar Backtester inside `PortfolioView`, Per-Expert Stats Detail screen, live Top-50 Quant Setup Scanner with cross-tab `AppRouter` navigation, and Local Notifications + Telegram Bot alerts (`Tests/LinuxCheck --offline` passes 313/313 on Linux, 0 warnings).
+- **Next**: Phase 4 (`v0.4.0`) — Discipline Guard (daily loss limit, consecutive-loss tilt lock, cooldown timer, overtrade & SL warnings), Trade Journal (SwiftData + mood-vs-win-rate analytics), and manual-trigger Weekly AI Review.
 
 ---
 
@@ -23,7 +24,7 @@
    - Psychology & Sentiment (Fear & Greed index, funding rate, open interest, L/S ratio, liquidations — contrarian fade at extremes)
    - Volatility (Bollinger Bands, ATR, squeeze breakouts)
    - News (AI mode only — crypto headlines)
-   - **Risk Manager** (veto power: R:R < 1.5, choppy market / low ADX, HTF conflict; sets ATR-based SL & TP1–TP3)
+   - **Risk Manager** (veto power: R:R ≥ 1.5, choppy market / low ADX, HTF conflict; sets ATR-based SL & TP1–TP3)
 9. **Weighting:** Adaptive weights based on each expert's rolling last-50-signal win rate per coin/timeframe, plus manual override sliders in Settings.
 10. **Validation:** Built-in historical backtester (replaying Binance/fallback candles) + live forward tracking via paper trading.
 11. **Alerts:** In-app scanner + local notifications + optional Telegram Bot alerts (user pastes bot token + chat ID).
@@ -37,18 +38,16 @@
 
 ---
 
-## Immediate Next Step (Finish Phase 1 Release)
-1. Create/connect public GitHub repo `apex-signals` in the Project.
-2. Push `main` to GitHub.
-3. Monitor `.github/workflows/build-ipa.yml` on `xcode-27` via `gh run watch` / `gh run view --log-failed`.
-4. Fix any Xcode 26 / iOS 26 SDK compile issues until `ApexSignals-unsigned-ipa` artifact succeeds.
-5. Tag `v0.1.0` so the unsigned IPA is published on GitHub Releases for SideStore download.
+## Next Milestone: Phase 4 (`v0.4.0`)
+1. Implement `DisciplineGuard` (`ApexSignals/Core/Psychology/DisciplineGuard.swift`), `JournalModels`, SwiftData `JournalEntryRecord`, `PsychologyStore`, and `WeeklyAIReviewService`.
+2. Add Discipline Guard settings, live countdown lock banners across `CouncilView`, `ChartScreen`, and `PortfolioView`, Trade Journal UI + mood-vs-win-rate analytics, and manual Weekly AI Review sheet.
+3. Add deterministic offline tests + SwiftData round-trip tests to `Tests/LinuxCheck`, verify green `xcode-27` CI, and release `v0.4.0`.
 
 ---
 
 ## Detailed Roadmap (Phases 2–5)
 
-### Phase 2 — Quant Council, Multi-Timeframe, Adaptive Weights & Paper Trading (`v0.2.0`)
+### Phase 2 — Quant Council, Multi-Timeframe, Adaptive Weights & Paper Trading (`v0.2.0`) ✅
 - **Expanded Market Data (`Core/Networking`):**
   - Order book depth snapshot (`depth`), futures funding rate, open interest, top trader long/short ratio, recent liquidations (Binance Futures + Bybit + OKX fallbacks), and Fear & Greed API (`api.alternative.me/fng/`).
 - **Full Indicator Engine (`Core/Indicators`):**
@@ -65,22 +64,22 @@
   - Draw signal lines (Entry, SL, TP1–TP3) on Lightweight Charts and Native Swift Charts.
   - Real `CouncilView` with live animated confidence gauge, consensus badge, expandable expert vote cards with reasons, and manual weight override sliders in Settings.
   - Real `PortfolioView` with paper account balance, open/closed paper trades, equity curve, and per-expert leaderboard (filterable by coin/TF).
-- **Verification:** Add unit tests in `Tests/LinuxCheck` for every indicator, expert vote, risk veto, adaptive weight update, and paper trade resolution. Build & verify `v0.2.0` IPA on CI.
+- **Verification:** Unit tests in `Tests/LinuxCheck` for every indicator, expert vote, risk veto, adaptive weight update, and paper trade resolution; `v0.2.0` IPA verified and published.
 
-### Phase 3 — AI Council, Backtester, Setup Scanner & Alerts (`v0.3.0`)
+### Phase 3 — AI Council, Backtester, Setup Scanner & Alerts (`v0.3.0`) ✅
 - **AI Council (`Core/AI`):**
   - Unified LLM client supporting **Gemini**, **OpenAI**, **Anthropic Claude**, and **OpenRouter** using keys from `Keychain`.
-  - Structured JSON prompts: feeds full quant summary + futures psychology + optional crypto news headlines (CryptoPanic / RSS) to expert personas + moderator, producing JSON votes that still pass through `RiskManager`.
+  - Structured JSON prompts: feeds full quant summary + futures psychology + optional crypto news headlines (CryptoPanic / CoinDesk & Cointelegraph RSS fallback) to expert personas + moderator, producing JSON votes that still pass through `RiskManager`.
   - **Manual trigger only** ("Ask the Council" button on Chart & Council screens), cached per candle close.
 - **Historical Backtester (`Core/Backtest`):**
   - Fetches paginated historical candles (weeks/months) from exchange REST APIs.
-  - Replays the Quant Council bar-by-bar with realistic SL/TP/fee/slippage simulation.
-  - Outputs win rate, profit factor, max drawdown, Sharpe-like expectancy, per-expert accuracy breakdown, and trade list inside `PortfolioView`.
-- **Setup Scanner (`Features/Scanner`):**
-  - Runs the Quant Council across the top-50 USDT pairs (rate-limited concurrency) and ranks strongest Long/Short setups with confidence badges.
-- **Alerts (`Core/Alerts`):**
-  - `UNUserNotificationCenter` local notifications when new high-confidence signals trigger while app is active/background-refreshed.
-  - Optional **Telegram Bot** sender (Keychain-stored bot token + chat ID, test button in Settings).
+  - Replays the Quant Council bar-by-bar with realistic SL-first intrabar tie-break, partial TP1–TP3, and fee/slippage simulation.
+  - Outputs win rate, profit factor, max drawdown, Sharpe-like expectancy, equity curve, per-expert accuracy breakdown, and trade list inside `PortfolioView`, plus tappable `ExpertDetailStatsView` from the leaderboard.
+- **Setup Scanner (`Core/Services/ScannerService.swift` + `Features/Scanner`):**
+  - Runs the Quant Council across the top-50 USDT pairs (rate-limited bounded concurrency) and ranks strongest Long/Short setups with confidence badges, filters, and Chart/Council cross-tab routing.
+- **Alerts (`Core/Alerts` + `Features/Settings/AlertsSettingsView.swift`):**
+  - `UNUserNotificationCenter` local notifications when new high-confidence signals trigger (permission recovery + 15-minute cooldown).
+  - Optional **Telegram Bot** sender (Keychain-stored bot token + chat ID, "Send Test Message" button in Settings).
 
 ### Phase 4 — Trader Psychology Guard & Trade Journal (`v0.4.0`)
 - **Discipline Guard (`Core/Psychology`):**

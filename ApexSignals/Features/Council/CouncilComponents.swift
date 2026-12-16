@@ -32,6 +32,17 @@ extension CouncilSignal {
     }
 }
 
+extension AIProvider {
+    var shortLabel: String {
+        switch self {
+        case .gemini: return "Gemini"
+        case .openai: return "OpenAI"
+        case .anthropic: return "Claude"
+        case .openrouter: return "OpenRouter"
+        }
+    }
+}
+
 // MARK: - Compact Signal Pill (Markets & Chart Strip)
 
 struct SignalBadgePill: View {
@@ -175,7 +186,7 @@ struct ConfidenceGaugeCard: View {
                             Button(action: onPaperTrade) {
                                 Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
                                     .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity, minHeight: 36)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
                             }
                             .buttonStyle(.glassProminent)
                             .tint(signal.side.color)
@@ -325,6 +336,10 @@ struct ExpandableExpertVoteCard: View {
 
     private var unavailable: Bool { expert.aiOnly && mode == .quant }
 
+    private var showWeightAndStats: Bool {
+        !expert.hasVeto && (!expert.aiOnly || vote?.isActive == true || (stat?.sampleCount ?? 0) > 0)
+    }
+
     private var accentColor: Color {
         if let vote {
             if vote.isVeto { return Theme.amber }
@@ -359,7 +374,7 @@ struct ExpandableExpertVoteCard: View {
                         }
 
                         HStack(spacing: Theme.Spacing.sm) {
-                            if !expert.hasVeto && !expert.aiOnly {
+                            if showWeightAndStats {
                                 Text(String(format: "Wt %.2fx", effectiveWeight))
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
@@ -370,7 +385,7 @@ struct ExpandableExpertVoteCard: View {
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(wr >= 0.55 ? Theme.up : wr <= 0.42 ? Theme.down : .secondary)
                                     .monospacedDigit()
-                            } else if !expert.hasVeto && !expert.aiOnly {
+                            } else if showWeightAndStats {
                                 Text("WR: collecting trades")
                                     .font(.caption2).foregroundStyle(.tertiary)
                             }
@@ -410,7 +425,7 @@ struct ExpandableExpertVoteCard: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(.tertiary)
                         }
-                        .frame(minHeight: 28, alignment: .leading)
+                        .frame(minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -473,7 +488,7 @@ struct ExpandableExpertVoteCard: View {
             fg = .black
             bg = Theme.amber
         } else if !vote.isActive {
-            label = expert.aiOnly ? "AI" : "OFF"
+            label = expert.aiOnly ? (mode == .ai ? "IDLE" : "AI") : "OFF"
             fg = .secondary
             bg = Theme.surfaceElevated
         } else if expert.hasVeto {
@@ -520,4 +535,389 @@ struct ScoreDivergingBar: View {
         .frame(height: 6)
         .accessibilityHidden(true)
     }
+}
+
+// MARK: - Phase 3 AI Council & Alert Components (Content Layer)
+
+struct EngineModeBadge: View {
+    enum Style {
+        case quant
+        case ai(provider: AIProvider, fromCache: Bool)
+        case aiReady(provider: AIProvider)
+        case aiKeyNeeded
+    }
+
+    let style: Style
+
+    private var descriptor: (icon: String, label: String, color: Color) {
+        switch style {
+        case .quant:
+            return ("cpu", "QUANT · ON-DEVICE", Theme.up)
+        case .ai(let provider, let fromCache):
+            let suffix = fromCache ? " · CACHED" : ""
+            return ("sparkles", "AI · \(provider.shortLabel.uppercased())\(suffix)", Theme.violet)
+        case .aiReady(let provider):
+            return ("sparkles", "AI · \(provider.shortLabel.uppercased()) · READY", Theme.violet)
+        case .aiKeyNeeded:
+            return ("key.slash.fill", "AI · KEY NEEDED", Theme.amber)
+        }
+    }
+
+    var body: some View {
+        let info = descriptor
+        HStack(spacing: Theme.Spacing.xs) {
+            Image(systemName: info.icon)
+                .font(.caption2.weight(.bold))
+                .accessibilityHidden(true)
+            Text(info.label)
+                .font(.caption2.weight(.heavy))
+                .lineLimit(1)
+        }
+        .foregroundStyle(info.color)
+        .padding(.horizontal, Theme.Spacing.sm)
+        .padding(.vertical, Theme.Spacing.xs)
+        .background(info.color.opacity(0.16), in: .capsule)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct AIModeratorSummaryCard: View {
+    let outcome: AICouncilOutcome
+
+    var body: some View {
+        SurfaceCard(cornerRadius: Theme.Radius.xl, tint: Theme.violet, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(alignment: .center, spacing: Theme.Spacing.sm) {
+                    Label("AI Moderator", systemImage: "sparkles")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Theme.violet)
+                    Spacer(minLength: Theme.Spacing.xs)
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Image(systemName: outcome.fromCache ? "bolt.fill" : "sparkles")
+                            .font(.caption2.weight(.bold))
+                            .accessibilityHidden(true)
+                        Text(outcome.fromCache ? "Cached" : "Fresh")
+                            .font(.caption2.weight(.heavy))
+                    }
+                    .foregroundStyle(outcome.fromCache ? Theme.cyan : Theme.violet)
+                    .padding(.horizontal, Theme.Spacing.sm)
+                    .padding(.vertical, Theme.Spacing.xs)
+                    .background((outcome.fromCache ? Theme.cyan : Theme.violet).opacity(0.16), in: .capsule)
+                }
+
+                Text("\(outcome.provider.title) · \(outcome.model)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+
+                if !outcome.moderatorSynthesis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(outcome.moderatorSynthesis)
+                        .font(.subheadline)
+                        .foregroundStyle(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !outcome.keyRisk.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        Label("Key Risk", systemImage: "exclamationmark.shield.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Theme.amber)
+                        Text(outcome.keyRisk)
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(Theme.Spacing.md)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.amber.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+}
+
+struct NewsHeadlinesCard: View {
+    let headlines: [NewsHeadline]
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showAll = false
+
+    private var visibleHeadlines: [NewsHeadline] {
+        showAll ? headlines : Array(headlines.prefix(4))
+    }
+
+    var body: some View {
+        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    Image(systemName: "newspaper.fill")
+                        .foregroundStyle(Theme.violet)
+                        .accessibilityHidden(true)
+                    Text("Headlines Reviewed")
+                        .font(.subheadline.weight(.bold))
+                    Spacer()
+                    Text("\(headlines.count)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                    ForEach(visibleHeadlines) { item in
+                        headlineRow(item)
+                    }
+                }
+
+                if headlines.count > 4 {
+                    Button {
+                        if reduceMotion {
+                            showAll.toggle()
+                        } else {
+                            withAnimation(.snappy(duration: 0.22)) { showAll.toggle() }
+                        }
+                    } label: {
+                        Text(showAll ? "Show fewer headlines" : "Show all \(headlines.count) headlines")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Theme.cyan)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func headlineRow(_ item: NewsHeadline) -> some View {
+        if let rawURL = item.url,
+           let url = URL(string: rawURL),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            Link(destination: url) {
+                headlineBody(item, hasLink: true)
+            }
+            .buttonStyle(.plain)
+        } else {
+            headlineBody(item, hasLink: false)
+        }
+    }
+
+    private func headlineBody(_ item: NewsHeadline, hasLink: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            HStack(alignment: .top, spacing: Theme.Spacing.sm) {
+                Text(item.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .lineLimit(2)
+                Spacer(minLength: Theme.Spacing.xs)
+                if hasLink {
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            HStack(spacing: Theme.Spacing.sm) {
+                Text(item.source)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+                if let published = item.publishedAt {
+                    Text(published, style: .relative)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 0)
+                if let hint = item.sentimentHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+                    sentimentPill(hint)
+                }
+            }
+        }
+        .padding(Theme.Spacing.sm)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surfaceElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func sentimentPill(_ hint: String) -> some View {
+        let lower = hint.lowercased()
+        let icon: String
+        let color: Color
+        if lower.contains("bull") || lower.contains("pos") {
+            icon = "arrow.up.right"
+            color = Theme.up
+        } else if lower.contains("bear") || lower.contains("neg") {
+            icon = "arrow.down.right"
+            color = Theme.down
+        } else {
+            icon = "arrow.left.arrow.right"
+            color = Theme.amber
+        }
+        return HStack(spacing: 2) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.bold))
+                .accessibilityHidden(true)
+            Text(hint.capitalized)
+                .font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, Theme.Spacing.sm)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.16), in: .capsule)
+    }
+}
+
+struct AlertDispatchStatusRow: View {
+    let result: AlertDispatchResult
+
+    private var deliveredChannels: [String] {
+        var channels: [String] = []
+        if result.localSent { channels.append("Local") }
+        if result.telegramMessageId != nil { channels.append("Telegram") }
+        return channels
+    }
+
+    private var hasVisibleStatus: Bool {
+        !deliveredChannels.isEmpty || (result.telegramError?.isEmpty == false)
+    }
+
+    var body: some View {
+        if hasVisibleStatus {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                if !deliveredChannels.isEmpty {
+                    Label("Alert sent via \(deliveredChannels.joined(separator: " & "))", systemImage: "bell.badge.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.up)
+                }
+                if let err = result.telegramError, !err.isEmpty {
+                    Label("Telegram alert failed: \(err)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, Theme.Spacing.md)
+            .padding(.vertical, Theme.Spacing.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.surfaceElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+#Preview("Council AI Components") {
+    let newsVote = ExpertVote(
+        expert: .news,
+        score: 64,
+        confidence: 0.82,
+        weight: 1.15,
+        reasons: [
+            "Spot BTC ETF inflows accelerated for a fourth consecutive session.",
+            "Macro liquidity headlines remain constructive ahead of weekly close."
+        ],
+        metrics: ["Headlines": "2", "Tone": "Bullish"],
+        vetoReason: nil,
+        isActive: true
+    )
+    let samplePlan = TradePlan(
+        side: .long,
+        entry: 94_250,
+        stopLoss: 92_400,
+        tp1: 97_025,
+        tp2: 98_875,
+        tp3: 101_650,
+        atr: 1_230,
+        riskDistancePercent: 1.96,
+        riskRewardTP1: 1.5,
+        riskRewardTP2: 2.5,
+        riskRewardTP3: 4.0,
+        spotNote: nil
+    )
+    let sampleSignal = CouncilSignal(
+        id: UUID(),
+        symbol: "BTCUSDT",
+        market: .futures,
+        timeframe: .h1,
+        timestamp: Date(),
+        mode: .ai,
+        side: .long,
+        proposedSide: .long,
+        rawScore: 58,
+        confidence: 76,
+        votes: [newsVote],
+        htfConfirmations: [
+            HTFAlignment(timeframe: .h4, bias: .long, trendScore: 62, adx: 29, supertrendBullish: true, summary: "Uptrend"),
+            HTFAlignment(timeframe: .d1, bias: .long, trendScore: 54, adx: 26, supertrendBullish: true, summary: "Uptrend")
+        ],
+        tradePlan: samplePlan,
+        vetoReasons: [],
+        isVetoed: false,
+        summary: "AI Council consensus bullish across trend, momentum, and news catalysts."
+    )
+    let sampleOutcome = AICouncilOutcome(
+        signal: sampleSignal,
+        moderatorSynthesis: "Trend and momentum structure align with fresh ETF inflow headlines. Pullbacks into the 94.2k demand shelf offer clean 1.5R–4.0R upside with Risk Manager sign-off.",
+        keyRisk: "Funding has ticked slightly positive; a sudden sweep below 92.4k invalidates the breakout.",
+        headlines: [
+            NewsHeadline(
+                id: "h1",
+                title: "Spot Bitcoin ETFs record $410M net inflows as institutional demand climbs",
+                source: "CoinDesk",
+                url: "https://www.coindesk.com",
+                publishedAt: Date().addingTimeInterval(-1800),
+                currencies: ["BTC"],
+                sentimentHint: "bullish"
+            ),
+            NewsHeadline(
+                id: "h2",
+                title: "Perpetual funding rates stay balanced despite BTC testing local range highs",
+                source: "Cointelegraph",
+                url: "https://cointelegraph.com",
+                publishedAt: Date().addingTimeInterval(-5400),
+                currencies: ["BTC"],
+                sentimentHint: "neutral"
+            )
+        ],
+        fromCache: false,
+        provider: .gemini,
+        model: AIProvider.gemini.defaultModel
+    )
+    let sampleStat = AdaptiveWeightEngine.AdaptiveResult(
+        multiplier: 1.15,
+        rawWinRate: 0.64,
+        sampleCount: 14,
+        wins: 9,
+        losses: 5,
+        averageR: 0.72
+    )
+    ScrollView {
+        VStack(spacing: Theme.Spacing.md) {
+            HStack {
+                EngineModeBadge(style: .quant)
+                EngineModeBadge(style: .ai(provider: .gemini, fromCache: true))
+            }
+            AIModeratorSummaryCard(outcome: sampleOutcome)
+            NewsHeadlinesCard(headlines: sampleOutcome.headlines)
+            AlertDispatchStatusRow(result: AlertDispatchResult(
+                localSent: true,
+                telegramMessageId: 42,
+                localSkippedReason: nil,
+                telegramError: nil
+            ))
+            ExpandableExpertVoteCard(
+                expert: .news,
+                vote: newsVote,
+                stat: sampleStat,
+                effectiveWeight: 1.15,
+                isOn: .constant(true),
+                mode: .ai
+            )
+        }
+        .padding(Theme.Spacing.lg)
+    }
+    .background(AppBackground())
+    .preferredColorScheme(.dark)
 }

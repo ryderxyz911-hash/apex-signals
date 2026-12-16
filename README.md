@@ -1,26 +1,27 @@
 # Apex Signals
 
-A native iOS crypto signal app with Liquid Glass design: an expert council of trading strategies, multi-timeframe confirmation, paper trading and optional AI agents. Built in **Swift / SwiftUI for iOS 26+** and shipped as an **unsigned IPA** for SideStore.
+A native iOS crypto signal app with Liquid Glass design: an expert council of trading strategies, multi-timeframe confirmation, paper trading, historical backtesting, Top-50 setup scanner, alerts, and optional AI agents. Built in **Swift / SwiftUI for iOS 26+** and shipped as an **unsigned IPA** for SideStore.
 
 > **Not financial advice.** No indicator, expert system or AI predicts markets reliably. Apex Signals is built to *measure* every signal (paper trading, per-expert win rates, backtests) so you trust only what the numbers prove.
 
-## Status: Phase 2 (Quant Council & Paper Trading)
+## Status: Phase 3 (AI Council, Backtester, Setup Scanner & Alerts)
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Live Binance/Bybit data (+ OKX fallback), watchlist, 3 chart engines, Liquid Glass UI, settings, IPA CI | ✅ |
 | 2 | Quant Council (7 experts + Risk veto), multi-timeframe, adaptive weights, paper trading + stats, chart overlays | ✅ |
-| 3 | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ⏳ |
+| 3 | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ✅ |
 | 4 | Discipline guard, trade journal, weekly AI review | ⏳ |
 | 5 | Auto-trading: testnet → semi-auto (Face ID) → guarded full-auto | ⏳ |
 
-### Phase 1 & 2 features
+### Phase 1–3 features
 - **Markets**: live watchlist over WebSockets, 24h sparklines, live Quant Council signal badges, market breadth, Spot/Perp switch, add/search/reorder coins
-- **Chart**: switchable engines (**Pro** bundled Lightweight Charts v5, **Native** Swift Charts, **TradingView** widget), 11 timeframes (1m–1W), EMA 20/50/200, volume, live **Entry / SL / TP1–TP3** signal overlays, and interactive Council breakdown sheet
+- **Chart**: switchable engines (**Pro** bundled Lightweight Charts v5, **Native** Swift Charts, **TradingView** widget), 11 timeframes (1m–1W), EMA 20/50/200, volume, live **Entry / SL / TP1–TP3** signal overlays, interactive Council breakdown sheet, and manual-only **"Ask AI"** trigger
 - **Quant Council**: full pure-Swift indicator & SMC engine (EMA/SMA/RMA, RSI, MACD, Stoch RSI, ATR, ADX, Supertrend, Bollinger/Keltner Squeeze, VWAP, OBV, CVD, S/R, BOS/CHoCH, Order Blocks, FVGs, liquidity sweeps, candlestick patterns, RSI divergences), 7 Quant experts + **Risk Manager veto** (R:R ≥ 1.5, ADX chop filter, HTF conflict check), multi-timeframe confirmation across the next 2 higher timeframes, and live futures sentiment feeds (order book imbalance, funding rate, open interest, L/S ratio, liquidations, Fear & Greed)
-- **Portfolio & Adaptive Weights**: SwiftData-persisted automatic paper trading (fixed % risk sizing, 40%/35%/25% partial TPs with breakeven/trailing SL), live equity curve, win rate, profit factor, max drawdown, rolling 50-signal per-expert leaderboard (filterable by coin & TF), and adaptive weighting + manual override sliders in Settings
-- **Scanner**: top-50 USDT pairs by volume, gainers, losers or volatility (Quant setup ranking arrives in Phase 3)
-- **Settings**: exchange + automatic fallback, chart engine & overlays, theme, haptics, expert toggles & weight sliders, paper trading config, AI provider keys (Keychain)
+- **AI Council**: unified async LLM client supporting **Google Gemini**, **OpenAI**, **Anthropic Claude**, and **OpenRouter** with Keychain-stored API keys; live crypto news headlines (**CryptoPanic** keyed API + automatic **CoinDesk / Cointelegraph** RSS fallback) powering the **News** expert in AI mode; structured JSON debate + moderator synthesis & key risk; **manual-only** `"Ask the Council"` trigger cached per candle close; mandatory `RiskManager` pass-through (never bypasses veto or 1.5R)
+- **Portfolio, Per-Expert Detail & Backtester**: SwiftData-persisted paper trading (fixed % risk sizing, 40%/35%/25% partial TPs with breakeven/trailing SL), live equity curve, win rate, profit factor, max drawdown, rolling 50-signal per-expert leaderboard tapping into **Per-Expert Stats Detail** (adaptive vs. manual vs. effective weights + coin/TF breakdowns), and a built-in **Historical Backtester** (paginated exchange klines, bar-by-bar zero-lookahead replay, conservative SL-first intrabar tie-break, configurable fee/slippage bps, equity curve, expert accuracy, and trade log)
+- **Scanner**: live **Top-50 USDT Quant Setup Scanner** running the on-device Quant Council across top volume pairs with bounded concurrency (4 concurrent tasks), progress/cancel, Spot/Perp & timeframe selectors, All / Long / Short / High Confidence filters, setup-strength ranking, and one-tap navigation into Chart or Expert Council
+- **Alerts & Settings**: `UNUserNotificationCenter` local notifications (permission status + recovery + shared 30%–95% confidence threshold + 15-minute cooldown), optional **Telegram Bot** alerts (Keychain bot token & chat ID + `"Send Test Message"` button), optional CryptoPanic news token, exchange fallback, chart engine & overlays, theme, haptics, expert toggles & manual weight sliders
 
 ### Data sources & fallback
 Primary exchange (Binance or Bybit) → the other one → OKX. For Binance spot, the app also tries Binance's public mirror `data-api.binance.vision`. Binance blocks US IPs and Bybit blocks some regions; the fallback handles this automatically.
@@ -31,7 +32,7 @@ Every push to `main` runs `.github/workflows/build-ipa.yml` on GitHub's newest A
 2. `xcodebuild` builds a Release version for `iphoneos` with code signing disabled
 3. `Payload/ApexSignals.app` is zipped into **`ApexSignals.ipa`**
 
-Download it from **Actions → latest run → Artifacts → `ApexSignals-unsigned-ipa`**. Pushing a tag such as `v0.1.0` also attaches the IPA to a GitHub Release.
+Download it from **Actions → latest run → Artifacts → `ApexSignals-unsigned-ipa`**. Pushing a tag such as `v0.3.0` also attaches the IPA to a GitHub Release.
 
 ### Build locally on a Mac (optional)
 ```bash
@@ -48,24 +49,32 @@ open ApexSignals.xcodeproj   # Xcode 26+
 ## Project layout
 ```
 ApexSignals/
-  App/                 entry point + tab bar
+  App/                 entry point, tab bar, cross-tab AppRouter
   Core/
+    AI/                unified LLM client (4 providers), NewsClient, AICouncilService
+    Alerts/            LocalAlertService, TelegramAlertClient, AlertService
+    Backtest/          BacktestModels, pure-Swift BacktestEngine, BacktestStore
+    Council/           Quant experts, RiskManager veto, adaptive weights, paper trading engine
+    Indicators/        EMA/SMA/RMA, RSI, MACD, ADX, ATR, Supertrend, Squeeze, VWAP, OBV/CVD, SMC
     Models/            candles, tickers, timeframes, experts, settings enums
-    Networking/        HTTP/WebSocket + Binance, Bybit, OKX clients
-    Services/          settings, market data with fallback, watchlist, Keychain
-    Indicators/        EMA / SMA / RSI (more in Phase 2)
+    Networking/        HTTP/WebSocket + Binance, Bybit, OKX clients with historical pagination
+    Persistence/       SwiftData models & PersistenceController
+    Services/          settings, market data fallback, watchlist, CouncilRunner, PortfolioStore, ScannerService, Keychain
     Util/              formatting
-  DesignSystem/        Liquid Glass theme + components
-  Features/            Markets, Chart, Council, Scanner, Portfolio, Settings
+  DesignSystem/        Liquid Glass theme, Content-Layer SurfaceCard & shared controls
+  Features/            Markets, Chart, Council, Scanner, Portfolio (+ Backtest & Expert Detail), Settings (+ Alerts)
   Resources/           assets, bundled Lightweight Charts page
-Tests/LinuxCheck/      compiles the core on Linux and tests it against live exchanges
+Tests/LinuxCheck/      compiles the core on Linux and macOS (deterministic offline suite + optional live exchange checks)
 ```
 
 ### Running the core tests (Linux or macOS)
 ```bash
+# Deterministic offline suite (313 checks on Linux, 315 with SwiftData on macOS — zero network calls):
+cd Tests/LinuxCheck && swift run LinuxCheck --offline
+
+# Full suite including live exchange REST checks:
 cd Tests/LinuxCheck && swift run
 ```
-The tests check indicator math, formatting and settings persistence. They also run every exchange client against live REST endpoints, and run the WebSocket parsers against captured live frames.
 
 ## Third-party
 - [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) v5.4.0, Apache-2.0 (bundled)

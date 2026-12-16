@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Observation
 
 /// Single entry point for market data. Tries the user's primary exchange first and
@@ -7,9 +10,8 @@ import Observation
 @Observable
 final class MarketDataService {
     @ObservationIgnored let settings: AppSettings
-    @ObservationIgnored private let clients: [ExchangeID: ExchangeClient] = [
-        .binance: BinanceClient(), .bybit: BybitClient(), .okx: OKXClient()
-    ]
+    @ObservationIgnored private let clients: [ExchangeID: ExchangeClient]
+    @ObservationIgnored private let fearGreedFetcher: @Sendable () async throws -> FearGreedReading
 
     /// The exchange that served the most recent successful request, per market.
     private(set) var activeSource: [MarketType: ExchangeID] = [:]
@@ -17,8 +19,16 @@ final class MarketDataService {
     private(set) var cachedFearGreed: FearGreedReading?
     @ObservationIgnored private var fearGreedFetchedAt: Date?
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings,
+         clients: [ExchangeID: ExchangeClient]? = nil,
+         fearGreedFetcher: (@Sendable () async throws -> FearGreedReading)? = nil) {
         self.settings = settings
+        self.clients = clients ?? [
+            .binance: BinanceClient(),
+            .bybit: BybitClient(),
+            .okx: OKXClient()
+        ]
+        self.fearGreedFetcher = fearGreedFetcher ?? { try await FearGreedClient.fetch() }
     }
 
     func source(for market: MarketType) -> ExchangeID {
@@ -40,13 +50,14 @@ final class MarketDataService {
                                  _ op: (ExchangeClient) async throws -> T) async throws -> T {
         var failures: [String] = []
         for client in orderedClients(market) {
+            try Task.checkCancellation()
             do {
                 let value = try await op(client)
                 if rememberSource && activeSource[market] != client.id { activeSource[market] = client.id }
                 if rememberSource { lastError = nil }
                 return value
             } catch {
-                if error is CancellationError { throw error }
+                if Self.isCancellation(error) { throw CancellationError() }
                 failures.append("\(client.id.displayName): \(error.localizedDescription)")
             }
         }
@@ -60,8 +71,176 @@ final class MarketDataService {
         activeSource = [:]
     }
 
-    func candles(symbol: String, timeframe: Timeframe, market: MarketType, limit: Int = 500) async throws -> [Candle] {
-        try await withFallback(market) { try await $0.candles(symbol: symbol, timeframe: timeframe, market: market, limit: limit) }
+    nonisolated static func nextEndTimeMs(earliestOpenMs: Int64, exchange: ExchangeID) -> Int64 {
+        ExchangePagination.nextEndTimeMs(earliestOpenMs: earliestOpenMs, exchange: exchange)
+    }
+
+    private nonisolated static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError || Task.isCancelled { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
+    }
+
+    private nonisolated static func isRateLimitError(_ error: Error) -> Bool {
+        switch error {
+        case APIError.badStatus(429, _), APIError.httpStatus(429, _, _):
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Pure, off-MainActor backward paginator with deduplication, strict ascending sort,
+    /// unclosed-tail filtering, polite inter-page delay, HTTP 429 graceful partial stop,
+    /// and immediate cooperative cancellation.
+    nonisolated static func fetchPaginatedCandles(
+        exchange: ExchangeID,
+        market: MarketType,
+        targetCount: Int,
+        includeUnclosedTail: Bool = false,
+        maxPages: Int = 100,
+        interPageDelayNanoseconds: UInt64 = 100_000_000,
+        onProgress: (@Sendable (Int, Int) async -> Void)? = nil,
+        fetchPage: @Sendable (_ limit: Int, _ endTime: Date?) async throws -> [Candle]
+    ) async throws -> [Candle] {
+        guard targetCount > 0 else { return [] }
+
+        let pageCap = max(1, maxPages)
+        var byMs: [Int64: Candle] = [:]
+        byMs.reserveCapacity(min(targetCount, 5_000))
+        var cursorEndTime: Date? = nil
+        var previousEarliestMs: Int64? = nil
+
+        for pageIndex in 0..<pageCap {
+            try Task.checkCancellation()
+            if pageIndex > 0 && interPageDelayNanoseconds > 0 {
+                try await Task.sleep(nanoseconds: interPageDelayNanoseconds)
+                try Task.checkCancellation()
+            }
+
+            let maxLimit = ExchangePagination.maxPageLimit(
+                exchange: exchange,
+                market: market,
+                hasEndTime: cursorEndTime != nil
+            )
+            let remaining = max(1, targetCount - byMs.count)
+            let desired = (pageIndex == 0 && !includeUnclosedTail && remaining < Int.max)
+                ? (remaining + 1)
+                : remaining
+            let requestLimit = min(maxLimit, desired)
+
+            let page: [Candle]
+            do {
+                page = try await fetchPage(requestLimit, cursorEndTime)
+            } catch {
+                if isCancellation(error) { throw CancellationError() }
+                if isRateLimitError(error) && !byMs.isEmpty {
+                    break
+                }
+                throw error
+            }
+
+            try Task.checkCancellation()
+            guard !page.isEmpty else { break }
+
+            var pageEarliestMs: Int64? = nil
+            for candle in page {
+                guard let ms = ExchangePagination.epochMilliseconds(from: candle.time) else { continue }
+                if let currentEarliest = pageEarliestMs {
+                    if ms < currentEarliest { pageEarliestMs = ms }
+                } else {
+                    pageEarliestMs = ms
+                }
+
+                if !includeUnclosedTail && !candle.isClosed { continue }
+                if let existing = byMs[ms] {
+                    if !existing.isClosed && candle.isClosed {
+                        byMs[ms] = candle
+                    }
+                } else {
+                    byMs[ms] = candle
+                }
+            }
+
+            await onProgress?(min(byMs.count, targetCount), targetCount)
+
+            if byMs.count >= targetCount { break }
+            guard let earliestMs = pageEarliestMs else { break }
+            if let prev = previousEarliestMs, earliestMs >= prev { break }
+            previousEarliestMs = earliestMs
+
+            let nextMs = ExchangePagination.nextEndTimeMs(earliestOpenMs: earliestMs, exchange: exchange)
+            guard nextMs > 0 else { break }
+            cursorEndTime = Date(timeIntervalSince1970: Double(nextMs) / 1000.0)
+        }
+
+        let sorted = byMs.keys.sorted().compactMap { byMs[$0] }
+        if sorted.count > targetCount {
+            return Array(sorted.suffix(targetCount))
+        }
+        return sorted
+    }
+
+    nonisolated static func fetchPaginatedCandles(
+        client: any ExchangeClient,
+        symbol: String,
+        timeframe: Timeframe,
+        market: MarketType,
+        targetCount: Int,
+        includeUnclosedTail: Bool = false,
+        maxPages: Int = 100,
+        interPageDelayNanoseconds: UInt64 = 100_000_000,
+        onProgress: (@Sendable (Int, Int) async -> Void)? = nil
+    ) async throws -> [Candle] {
+        try await fetchPaginatedCandles(
+            exchange: client.id,
+            market: market,
+            targetCount: targetCount,
+            includeUnclosedTail: includeUnclosedTail,
+            maxPages: maxPages,
+            interPageDelayNanoseconds: interPageDelayNanoseconds,
+            onProgress: onProgress
+        ) { limit, endTime in
+            try await client.candles(symbol: symbol, timeframe: timeframe, market: market, limit: limit, endTime: endTime)
+        }
+    }
+
+    func candles(symbol: String, timeframe: Timeframe, market: MarketType, limit: Int = 500, endTime: Date? = nil) async throws -> [Candle] {
+        try await withFallback(market) {
+            try await $0.candles(symbol: symbol, timeframe: timeframe, market: market, limit: limit, endTime: endTime)
+        }
+    }
+
+    /// Paginates backward across the active exchange (with automatic exchange fallback) to assemble
+    /// up to `targetCount` strictly ascending, deduplicated historical candles.
+    func historicalCandles(symbol: String,
+                           timeframe: Timeframe,
+                           market: MarketType,
+                           targetCount: Int,
+                           includeUnclosedTail: Bool = false,
+                           interPageDelayNanoseconds: UInt64 = 100_000_000,
+                           onProgress: (@MainActor (Int, Int) -> Void)? = nil) async throws -> [Candle] {
+        guard targetCount > 0 else { return [] }
+        let progressBridge: (@Sendable (Int, Int) async -> Void)? = onProgress.map { cb in
+            let bridge: @Sendable (Int, Int) async -> Void = { fetched, target in
+                await MainActor.run {
+                    cb(fetched, target)
+                }
+            }
+            return bridge
+        }
+        return try await withFallback(market) { client in
+            try await Self.fetchPaginatedCandles(
+                client: client,
+                symbol: symbol,
+                timeframe: timeframe,
+                market: market,
+                targetCount: targetCount,
+                includeUnclosedTail: includeUnclosedTail,
+                interPageDelayNanoseconds: interPageDelayNanoseconds,
+                onProgress: progressBridge
+            )
+        }
     }
 
     func tickers(market: MarketType) async throws -> [Ticker] {
@@ -105,7 +284,8 @@ final class MarketDataService {
            Date().timeIntervalSince(fetchedAt) < 900 {
             return cached
         }
-        let reading = try await FearGreedClient.fetch()
+        try Task.checkCancellation()
+        let reading = try await fearGreedFetcher()
         cachedFearGreed = reading
         fearGreedFetchedAt = Date()
         return reading
@@ -138,12 +318,16 @@ final class MarketDataService {
 
     /// Live streams use whichever source last answered REST successfully.
     func tickerStream(symbols: [String], market: MarketType) -> AsyncThrowingStream<TickerUpdate, Error> {
-        let client = clients[source(for: market)] ?? BinanceClient()
+        guard let client = clients[source(for: market)] ?? orderedClients(market).first ?? clients.values.first else {
+            return AsyncThrowingStream { $0.finish() }
+        }
         return client.tickerStream(symbols: symbols, market: market)
     }
 
     func candleStream(symbol: String, timeframe: Timeframe, market: MarketType) -> AsyncThrowingStream<Candle, Error> {
-        let client = clients[source(for: market)] ?? BinanceClient()
+        guard let client = clients[source(for: market)] ?? orderedClients(market).first ?? clients.values.first else {
+            return AsyncThrowingStream { $0.finish() }
+        }
         return client.candleStream(symbol: symbol, timeframe: timeframe, market: market)
     }
 }
