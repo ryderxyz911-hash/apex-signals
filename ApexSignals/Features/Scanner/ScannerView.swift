@@ -493,6 +493,7 @@ private struct ScannerSetupRow: View {
     let scanner = ScannerService(market: market, settings: settings)
     let router = AppRouter()
     let alerts = AlertService(settings: settings)
+    let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore())
     ScannerView()
         .environment(settings)
         .environment(market)
@@ -502,5 +503,6 @@ private struct ScannerSetupRow: View {
         .environment(scanner)
         .environment(router)
         .environment(alerts)
+        .environment(psychology)
         .preferredColorScheme(.dark)
 }

@@ -1,27 +1,28 @@
 # Apex Signals
 
-A native iOS crypto signal app with Liquid Glass design: an expert council of trading strategies, multi-timeframe confirmation, paper trading, historical backtesting, Top-50 setup scanner, alerts, and optional AI agents. Built in **Swift / SwiftUI for iOS 26+** and shipped as an **unsigned IPA** for SideStore.
+A native iOS crypto signal app with Liquid Glass design: an expert council of trading strategies, multi-timeframe confirmation, paper trading, historical backtesting, Top-50 setup scanner, alerts, discipline guard, trade journal, weekly AI psychology review, and optional AI agents. Built in **Swift / SwiftUI for iOS 26+** and shipped as an **unsigned IPA** for SideStore.
 
 > **Not financial advice.** No indicator, expert system or AI predicts markets reliably. Apex Signals is built to *measure* every signal (paper trading, per-expert win rates, backtests) so you trust only what the numbers prove.
 
-## Status: Phase 3 (AI Council, Backtester, Setup Scanner & Alerts)
+## Status: Phase 4 (Discipline Guard, Trade Journal & Weekly AI Review)
 
 | Phase | Scope | Status |
 |---|---|---|
 | 1 | Live Binance/Bybit data (+ OKX fallback), watchlist, 3 chart engines, Liquid Glass UI, settings, IPA CI | ✅ |
 | 2 | Quant Council (7 experts + Risk veto), multi-timeframe, adaptive weights, paper trading + stats, chart overlays | ✅ |
 | 3 | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ✅ |
-| 4 | Discipline guard, trade journal, weekly AI review | ⏳ |
+| 4 | Discipline guard, trade journal, weekly AI review | ✅ |
 | 5 | Auto-trading: testnet → semi-auto (Face ID) → guarded full-auto | ⏳ |
 
-### Phase 1–3 features
+### Phase 1–4 features
 - **Markets**: live watchlist over WebSockets, 24h sparklines, live Quant Council signal badges, market breadth, Spot/Perp switch, add/search/reorder coins
-- **Chart**: switchable engines (**Pro** bundled Lightweight Charts v5, **Native** Swift Charts, **TradingView** widget), 11 timeframes (1m–1W), EMA 20/50/200, volume, live **Entry / SL / TP1–TP3** signal overlays, interactive Council breakdown sheet, and manual-only **"Ask AI"** trigger
+- **Chart**: switchable engines (**Pro** bundled Lightweight Charts v5, **Native** Swift Charts, **TradingView** widget), 11 timeframes (1m–1W), EMA 20/50/200, volume, live **Entry / SL / TP1–TP3** signal overlays, interactive Council breakdown sheet, Discipline Guard banner, and manual-only **"Ask AI"** trigger
 - **Quant Council**: full pure-Swift indicator & SMC engine (EMA/SMA/RMA, RSI, MACD, Stoch RSI, ATR, ADX, Supertrend, Bollinger/Keltner Squeeze, VWAP, OBV, CVD, S/R, BOS/CHoCH, Order Blocks, FVGs, liquidity sweeps, candlestick patterns, RSI divergences), 7 Quant experts + **Risk Manager veto** (R:R ≥ 1.5, ADX chop filter, HTF conflict check), multi-timeframe confirmation across the next 2 higher timeframes, and live futures sentiment feeds (order book imbalance, funding rate, open interest, L/S ratio, liquidations, Fear & Greed)
 - **AI Council**: unified async LLM client supporting **Google Gemini**, **OpenAI**, **Anthropic Claude**, and **OpenRouter** with Keychain-stored API keys; live crypto news headlines (**CryptoPanic** keyed API + automatic **CoinDesk / Cointelegraph** RSS fallback) powering the **News** expert in AI mode; structured JSON debate + moderator synthesis & key risk; **manual-only** `"Ask the Council"` trigger cached per candle close; mandatory `RiskManager` pass-through (never bypasses veto or 1.5R)
-- **Portfolio, Per-Expert Detail & Backtester**: SwiftData-persisted paper trading (fixed % risk sizing, 40%/35%/25% partial TPs with breakeven/trailing SL), live equity curve, win rate, profit factor, max drawdown, rolling 50-signal per-expert leaderboard tapping into **Per-Expert Stats Detail** (adaptive vs. manual vs. effective weights + coin/TF breakdowns), and a built-in **Historical Backtester** (paginated exchange klines, bar-by-bar zero-lookahead replay, conservative SL-first intrabar tie-break, configurable fee/slippage bps, equity curve, expert accuracy, and trade log)
+- **Portfolio, Per-Expert Detail, Backtester & Trade Journal**: SwiftData-persisted paper trading (fixed % risk sizing, 40%/35%/25% partial TPs with breakeven/trailing SL, editable SL with widening confirmation), live equity curve, win rate, profit factor, max drawdown, rolling 50-signal per-expert leaderboard tapping into **Per-Expert Stats Detail**, a built-in **Historical Backtester** (paginated exchange klines, bar-by-bar zero-lookahead replay, conservative SL-first intrabar tie-break, configurable fee/slippage bps, equity curve, expert accuracy, and trade log), and a dedicated **Journal** tab with quick-journal actions on positions and automatic closed-trade P&L/R sync
+- **Discipline Guard, Trade Journal & Weekly AI Review**: configurable daily loss limit (% of equity or fixed USD), 3-loss consecutive tilt lock + cooldown timer, max trades/day cap, overtrade velocity warnings, and stop-loss widening/removal warnings; live countdown lock banners across Council, Chart, and Portfolio blocking new paper/auto entries during active locks; SwiftData-persisted Trade Journal (`JournalEntryRecord`) with 7 mood tags (`Calm`, `Confident`, `FOMO`, `Fearful`, `Tilted`, `Revenge`, `Patient`), pre-trade thesis, interactive 5-item checklist, post-trade reflection/lesson, filterable feed + mood-vs-win-rate analytics; and manual-trigger locally cached **Weekly AI Review** (reusing all 4 AI providers) surfacing 0–100 discipline score, 4 UTC session stats, behavioral leaks, strengths, and action items
 - **Scanner**: live **Top-50 USDT Quant Setup Scanner** running the on-device Quant Council across top volume pairs with bounded concurrency (4 concurrent tasks), progress/cancel, Spot/Perp & timeframe selectors, All / Long / Short / High Confidence filters, setup-strength ranking, and one-tap navigation into Chart or Expert Council
-- **Alerts & Settings**: `UNUserNotificationCenter` local notifications (permission status + recovery + shared 30%–95% confidence threshold + 15-minute cooldown), optional **Telegram Bot** alerts (Keychain bot token & chat ID + `"Send Test Message"` button), optional CryptoPanic news token, exchange fallback, chart engine & overlays, theme, haptics, expert toggles & manual weight sliders
+- **Alerts & Settings**: `UNUserNotificationCenter` local notifications (permission status + recovery + shared 30%–95% confidence threshold + 15-minute cooldown), optional **Telegram Bot** alerts (Keychain bot token & chat ID + `"Send Test Message"` button), **Discipline Guard** rules screen (`DisciplineSettingsView`), optional CryptoPanic news token, exchange fallback, chart engine & overlays, theme, haptics, expert toggles & manual weight sliders
 
 ### Data sources & fallback
 Primary exchange (Binance or Bybit) → the other one → OKX. For Binance spot, the app also tries Binance's public mirror `data-api.binance.vision`. Binance blocks US IPs and Bybit blocks some regions; the fallback handles this automatically.
@@ -32,7 +33,7 @@ Every push to `main` runs `.github/workflows/build-ipa.yml` on GitHub's macOS 26
 2. `xcodebuild` builds a Release version for `iphoneos` with code signing disabled
 3. `Payload/ApexSignals.app` is zipped into **`ApexSignals.ipa`**
 
-Download it from **Actions → latest run → Artifacts → `ApexSignals-unsigned-ipa`**. Pushing a tag such as `v0.3.0` also attaches the IPA to a GitHub Release.
+Download it from **Actions → latest run → Artifacts → `ApexSignals-unsigned-ipa`**. Pushing a tag such as `v0.4.0` also attaches the IPA to a GitHub Release.
 
 ### Build locally on a Mac (optional)
 ```bash
@@ -58,18 +59,19 @@ ApexSignals/
     Indicators/        EMA/SMA/RMA, RSI, MACD, ADX, ATR, Supertrend, Squeeze, VWAP, OBV/CVD, SMC
     Models/            candles, tickers, timeframes, experts, settings enums
     Networking/        HTTP/WebSocket + Binance, Bybit, OKX clients with historical pagination
-    Persistence/       SwiftData models & PersistenceController
+    Persistence/       SwiftData models (incl. JournalEntryRecord) & PersistenceController
+    Psychology/        DisciplineGuard, JournalModels, PsychologyStore, WeeklyAIReviewService
     Services/          settings, market data fallback, watchlist, CouncilRunner, PortfolioStore, ScannerService, Keychain
     Util/              formatting
   DesignSystem/        Liquid Glass theme, Content-Layer SurfaceCard & shared controls
-  Features/            Markets, Chart, Council, Scanner, Portfolio (+ Backtest & Expert Detail), Settings (+ Alerts)
+  Features/            Markets, Chart, Council, Scanner, Psychology (DisciplineBanner), Portfolio (+ Backtest, Journal, Weekly AI Review & Expert Detail), Settings (+ Alerts & Discipline)
   Resources/           assets, bundled Lightweight Charts page
 Tests/LinuxCheck/      compiles the core on Linux and macOS (deterministic offline suite + optional live exchange checks)
 ```
 
 ### Running the core tests (Linux or macOS)
 ```bash
-# Deterministic offline suite (320 checks on Linux & macOS, incl. SwiftData round-trip on macOS — zero network calls):
+# Deterministic offline suite (374 checks on Linux, 376 on macOS incl. SwiftData JournalEntryRecord round-trips — zero network calls):
 cd Tests/LinuxCheck && swift run LinuxCheck --offline
 
 # Full suite including live exchange REST checks:

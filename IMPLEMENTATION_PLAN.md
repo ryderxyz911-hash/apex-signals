@@ -3,8 +3,9 @@
 ## Current Status
 - **Phase 1 (`v0.1.0`)**: Published on GitHub Releases (`ApexSignals.ipa`, compiled on `xcode-27` / Xcode 27.2 / iOS 27.2 SDK).
 - **Phase 2 (`v0.2.0`)**: Published on GitHub Releases (`ApexSignals.ipa`) — futures & sentiment feeds, pure-Swift indicator & SMC engine, 7 Quant experts + Risk Manager veto, multi-timeframe confirmation, SwiftData persistence, paper trading + adaptive rolling-50 weights, chart Entry/SL/TP overlays, live Council/Portfolio/Settings UI.
-- **Phase 3 (`v0.3.0`)**: Complete — unified 4-provider AI Council (`Gemini`, `OpenAI`, `Anthropic Claude`, `OpenRouter`) with live crypto headlines (`CryptoPanic` + CoinDesk/Cointelegraph RSS fallback), manual-only `"Ask the Council"` trigger cached per candle close, mandatory `RiskManager` pass-through, paginated historical candle fetcher & pure-Swift bar-by-bar Backtester inside `PortfolioView`, Per-Expert Stats Detail screen, live Top-50 Quant Setup Scanner with cross-tab `AppRouter` navigation, and Local Notifications + Telegram Bot alerts (`Tests/LinuxCheck --offline` passes 320/320 on Linux & macOS, 0 warnings).
-- **Next**: Phase 4 (`v0.4.0`) — Discipline Guard (daily loss limit, consecutive-loss tilt lock, cooldown timer, overtrade & SL warnings), Trade Journal (SwiftData + mood-vs-win-rate analytics), and manual-trigger Weekly AI Review.
+- **Phase 3 (`v0.3.0`)**: Published on GitHub Releases (`ApexSignals.ipa`) — unified 4-provider AI Council (`Gemini`, `OpenAI`, `Anthropic Claude`, `OpenRouter`) with live crypto headlines (`CryptoPanic` + CoinDesk/Cointelegraph RSS fallback), manual-only `"Ask the Council"` trigger cached per candle close, mandatory `RiskManager` pass-through, paginated historical candle fetcher & pure-Swift bar-by-bar Backtester inside `PortfolioView`, Per-Expert Stats Detail screen, live Top-50 Quant Setup Scanner with cross-tab `AppRouter` navigation, and Local Notifications + Telegram Bot alerts.
+- **Phase 4 (`v0.4.0`)**: Complete — Discipline Guard (`DisciplineGuard.swift`, `DisciplineBanner`, `DisciplineSettingsView`) with configurable daily loss limit (% or $), 3-loss consecutive tilt lock + cooldown timer, max trades/day cap, overtrade & SL widening warnings, and live countdown lock banners blocking new paper/auto entries across `CouncilView`, `ChartScreen`, and `PortfolioView`; SwiftData-persisted Trade Journal (`JournalModels.swift`, `JournalEntryRecord`, `JournalView`, `JournalEntrySheet`) with 7 mood tags, interactive 5-item checklist, filterable feed, quick-journal & SL-edit actions, and mood-vs-win-rate analytics; manual-only fingerprint-cached Weekly AI Review (`WeeklyAIReviewService.swift`, `WeeklyAIReviewSheet`) wired through `PsychologyStore` & `PortfolioStore` (`Tests/LinuxCheck --offline` passes 374/374 on Linux and 376/376 on macOS CI including SwiftData `JournalEntryRecord` round-trips, 0 warnings).
+- **Next**: Phase 5 (`v0.5.0`) — Signed Auto-Trading with Strict Guard Rails (Binance/Bybit HMAC-SHA256 clients, startup withdrawal-permission hard-reject, Testnet-before-Live + Face ID gate, Semi-auto & Guarded full-auto with Discipline Guard kill-switch & `PAPER`/`TESTNET`/`LIVE` badges).
 
 ---
 
@@ -38,10 +39,11 @@
 
 ---
 
-## Next Milestone: Phase 4 (`v0.4.0`)
-1. Implement `DisciplineGuard` (`ApexSignals/Core/Psychology/DisciplineGuard.swift`), `JournalModels`, SwiftData `JournalEntryRecord`, `PsychologyStore`, and `WeeklyAIReviewService`.
-2. Add Discipline Guard settings, live countdown lock banners across `CouncilView`, `ChartScreen`, and `PortfolioView`, Trade Journal UI + mood-vs-win-rate analytics, and manual Weekly AI Review sheet.
-3. Add deterministic offline tests + SwiftData round-trip tests to `Tests/LinuxCheck`, verify green `macos-26-intel` CI, and release `v0.4.0`.
+## Next Milestone: Phase 5 (`v0.5.0`)
+1. Implement signed Binance & Bybit REST trading clients (`ApexSignals/Core/Trading/`) with `CryptoKit` HMAC-SHA256 + pure-Swift Linux fallback and Keychain-stored credentials.
+2. Implement startup API permission audit (hard-reject withdrawal-enabled keys), Testnet-before-Live state machine, and Face ID (`LocalAuthentication`) gating.
+3. Build Semi-auto (Face ID per-trade confirmation sheet) and Guarded full-auto (fixed % risk, leverage cap, mandatory SL+TP, Discipline Guard kill-switch, emergency Pause) UI + `PAPER`/`TESTNET`/`LIVE` badges in `PortfolioView` and `SettingsView`.
+4. Add comprehensive offline unit tests to `Tests/LinuxCheck`, run the full E2E verification suite, verify green `macos-26-intel` CI, and release `v0.5.0`.
 
 ---
 
@@ -81,13 +83,13 @@
   - `UNUserNotificationCenter` local notifications when new high-confidence signals trigger (permission recovery + 15-minute cooldown).
   - Optional **Telegram Bot** sender (Keychain-stored bot token + chat ID, "Send Test Message" button in Settings).
 
-### Phase 4 — Trader Psychology Guard & Trade Journal (`v0.4.0`)
-- **Discipline Guard (`Core/Psychology`):**
-  - Configurable rules in Settings: daily loss limit (% or $), consecutive loss tilt lock (default 3 losses), cooldown timer, max trades/day, warning on moving/removing SL.
-  - Visual lock banner/overlay blocking new orders (and warning on manual entries) during cooldown.
-- **Trade Journal (`SwiftData` + UI):**
-  - Attach mood tag, pre-trade thesis, checklist, and post-trade reflection to paper or real trades.
-  - Weekly AI Review (manual trigger using configured AI provider): analyzes journal entries + trade outcomes and highlights behavioral leaks (e.g., time-of-day tilt, revenge trading).
+### Phase 4 — Trader Psychology Guard & Trade Journal (`v0.4.0`) ✅
+- **Discipline Guard (`Core/Psychology` + `DisciplineBanner` + `DisciplineSettingsView`):**
+  - Configurable rules in Settings: daily loss limit (% or $), consecutive loss tilt lock (default 3 losses), cooldown timer, max trades/day, overtrade velocity threshold, and warning on widening/removing SL.
+  - Visual lock banner with live countdown across `CouncilView`, `ChartScreen`, and `PortfolioView` blocking new paper/auto orders (and warning on manual entries) during cooldown or daily loss breach.
+- **Trade Journal (`SwiftData` `JournalEntryRecord` + `PsychologyStore` + `JournalView` + `JournalEntrySheet` + `WeeklyAIReviewSheet`):**
+  - Attach mood tag (`Calm`, `Confident`, `FOMO`, `Fearful`, `Tilted`, `Revenge`, `Patient`), pre-trade thesis, 5-item checklist, and post-trade reflection/lesson to paper or standalone trades with mood-vs-win-rate analytics.
+  - Weekly AI Review (manual trigger using configured AI provider, locally fingerprint-cached): analyzes 7-day journal entries + trade outcomes across 4 UTC sessions and highlights behavioral leaks, strengths, and action items.
 
 ### Phase 5 — Auto-Trading with Strict Guard Rails (`v0.5.0`)
 - **Exchange Trading Clients (Signed REST):**

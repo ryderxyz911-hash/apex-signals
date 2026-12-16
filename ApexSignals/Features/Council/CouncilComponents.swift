@@ -84,6 +84,7 @@ struct ConfidenceGaugeCard: View {
     let isEvaluating: Bool
     var onPaperTrade: (() -> Void)? = nil
     var hasOpenPaperTrade: Bool = false
+    var disciplineStatus: GuardStatus = .clear
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -178,21 +179,54 @@ struct ConfidenceGaugeCard: View {
                 if let plan = signal.tradePlan {
                     TradePlanGrid(plan: plan, isVetoed: signal.isVetoed)
                     if signal.isActionable {
-                        if hasOpenPaperTrade {
-                            Label("Paper position active", systemImage: "checkmark.circle.fill")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Theme.up)
-                        } else if let onPaperTrade, !(signal.market == .spot && signal.side == .short) {
-                            Button(action: onPaperTrade) {
-                                Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
-                                    .font(.subheadline.weight(.bold))
-                                    .frame(maxWidth: .infinity, minHeight: 44)
-                            }
-                            .buttonStyle(.glassProminent)
-                            .tint(signal.side.color)
-                        }
+                        paperTradeActionSection
                     }
                 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var paperTradeActionSection: some View {
+        if hasOpenPaperTrade {
+            Label("Paper position active", systemImage: "checkmark.circle.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Theme.up)
+        } else if let onPaperTrade, !(signal.market == .spot && signal.side == .short) {
+            switch disciplineStatus {
+            case .locked(let reason, _):
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Button(action: {}) {
+                        Label("Paper Entry Locked", systemImage: "lock.shield.fill")
+                            .font(.subheadline.weight(.bold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(true)
+
+                    Label(reason, systemImage: "exclamationmark.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.down)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+            case .warning:
+                Button(action: onPaperTrade) {
+                    Label("Open Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.amber)
+
+            case .clear:
+                Button(action: onPaperTrade) {
+                    Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(signal.side.color)
             }
         }
     }

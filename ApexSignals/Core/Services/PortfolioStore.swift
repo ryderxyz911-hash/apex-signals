@@ -19,6 +19,13 @@ final class PortfolioStore {
     private(set) var expertSamples: [ExpertOutcomeSample] = []
     private(set) var stats: PortfolioStats
 
+    /// Checked before opening any paper position (manual or auto). Returns `true` when Discipline Guard is locked.
+    @ObservationIgnored var isEntryLocked: (() -> Bool)?
+    /// Fired whenever positions or account equity change so Discipline Guard stays synchronized.
+    @ObservationIgnored var onPortfolioChanged: (([PaperPosition], Double) -> Void)?
+    /// Fired whenever an open paper position closes (live tick, candle, or manual close) so linked journal entries sync P&L/R.
+    @ObservationIgnored var onPositionClosed: ((PaperPosition) -> Void)?
+
     init(settings: AppSettings) {
         self.settings = settings
         self.stats = PaperTradingEngine.computeStats(positions: [], startingBalance: settings.paperStartingBalance)
@@ -113,6 +120,7 @@ final class PortfolioStore {
 
         guard allowAutoPaperTrade,
               settings.autoPaperTrade,
+              isEntryLocked?() != true,
               signal.isActionable,
               signal.confidence >= tradingConfig.minAutoTradeConfidence else { return nil }
 
@@ -126,6 +134,7 @@ final class PortfolioStore {
 
     @discardableResult
     func openPaperTrade(from signal: CouncilSignal) -> PaperPosition? {
+        guard isEntryLocked?() != true else { return nil }
         guard let pos = PaperTradingEngine.openPosition(
             from: signal,
             accountEquity: max(100, stats.equity),
@@ -141,6 +150,7 @@ final class PortfolioStore {
     func updatePrices(from tickers: [String: Ticker]) {
         guard !openPositions.isEmpty else { return }
         var changed = false
+        var newlyClosed: [PaperPosition] = []
         for i in positions.indices where positions[i].isOpen {
             guard let ticker = tickers[positions[i].symbol], ticker.lastPrice > 0 else { continue }
             let result = PaperTradingEngine.step(
@@ -155,15 +165,20 @@ final class PortfolioStore {
                 changed = true
                 if result.didClose {
                     recordExpertOutcomes(for: result.position)
+                    newlyClosed.append(result.position)
                 }
             }
         }
         if changed { recomputeStats() }
+        for closed in newlyClosed {
+            onPositionClosed?(closed)
+        }
     }
 
     /// Updates open positions for a given `(symbol, market)` using a live candle's high/low/close.
     func updateWithCandle(_ candle: Candle, symbol: String, market: MarketType) {
         var changed = false
+        var newlyClosed: [PaperPosition] = []
         for i in positions.indices where positions[i].isOpen && positions[i].symbol == symbol && positions[i].market == market {
             // Only inspect candle high/low if candle started after position opened, else use close.
             let useRange = candle.time >= positions[i].openedAt
@@ -181,10 +196,14 @@ final class PortfolioStore {
                 changed = true
                 if result.didClose {
                     recordExpertOutcomes(for: result.position)
+                    newlyClosed.append(result.position)
                 }
             }
         }
         if changed { recomputeStats() }
+        for closed in newlyClosed {
+            onPositionClosed?(closed)
+        }
     }
 
     func closePosition(id: UUID, at price: Double? = nil) {
@@ -195,6 +214,20 @@ final class PortfolioStore {
         persistUpdatedPosition(closed)
         recordExpertOutcomes(for: closed)
         recomputeStats()
+        onPositionClosed?(closed)
+    }
+
+    /// Updates the active stop-loss on an open paper position and persists to SwiftData.
+    /// Caller should validate widening/removal via `PsychologyStore.validateStopLossChange(...)` first.
+    @discardableResult
+    func updateStopLoss(positionID: UUID, newStopLoss: Double) -> Bool {
+        guard newStopLoss.isFinite, newStopLoss > 0,
+              let idx = positions.firstIndex(where: { $0.id == positionID && $0.isOpen }) else {
+            return false
+        }
+        positions[idx].activeStopLoss = newStopLoss
+        persistUpdatedPosition(positions[idx])
+        return true
     }
 
     func resetPaperAccount() {
@@ -214,6 +247,7 @@ final class PortfolioStore {
 
     func recomputeStats() {
         stats = PaperTradingEngine.computeStats(positions: positions, startingBalance: settings.paperStartingBalance)
+        onPortfolioChanged?(positions, stats.equity)
     }
 
     private func recordExpertOutcomes(for closed: PaperPosition) {

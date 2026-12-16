@@ -12,6 +12,7 @@ struct ChartScreen: View {
     @Environment(CouncilRunner.self) private var council
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(AlertService.self) private var alerts
+    @Environment(PsychologyStore.self) private var psychology
     @Environment(AppRouter.self) private var router
     @Environment(\.colorScheme) private var scheme
     @State private var vm: ChartViewModel
@@ -38,6 +39,13 @@ struct ChartScreen: View {
         VStack(spacing: Theme.Spacing.md) {
             PriceHeader(symbol: symbol, ticker: ticker, last: vm.last, isLive: vm.isLive,
                         source: vm.source, market: vm.market)
+            if psychology.disciplineSnapshot.status != .clear {
+                DisciplineBanner(
+                    status: psychology.disciplineSnapshot.status,
+                    compact: true,
+                    onLockExpired: refreshDiscipline
+                )
+            }
             TimeframeBar(selection: $vm.timeframe)
             chartCard
             HStack(spacing: Theme.Spacing.sm) {
@@ -98,6 +106,7 @@ struct ChartScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarItems }
         .task(id: "\(vm.timeframe.rawValue)-\(vm.market.rawValue)") {
+            refreshDiscipline()
             vm.attach(market, council: council, portfolio: portfolio, alerts: alerts)
             await vm.run()
         }
@@ -112,6 +121,10 @@ struct ChartScreen: View {
             ChartCouncilSheet(vm: vm)
                 .presentationDetents([.medium, .large])
         }
+    }
+
+    private func refreshDiscipline() {
+        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
     }
 
     @ToolbarContentBuilder
@@ -423,8 +436,12 @@ struct ChartCouncilSheet: View {
     @Environment(AppSettings.self) private var settings
     @Environment(CouncilRunner.self) private var council
     @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
+
+    @State private var pendingWarningSignal: CouncilSignal? = nil
+    @State private var showWarningConfirm = false
 
     private var hasOpenPaper: Bool {
         portfolio.openPositions.contains {
@@ -449,14 +466,24 @@ struct ChartCouncilSheet: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: Theme.Spacing.md) {
+                    DisciplineBanner(
+                        status: psychology.disciplineSnapshot.status,
+                        onLockExpired: refreshDiscipline,
+                        onOpenSettings: {
+                            dismiss()
+                            router.openSettings()
+                        }
+                    )
+
                     aiControlCard
 
                     if let signal = vm.signal {
                         ConfidenceGaugeCard(
                             signal: signal,
                             isEvaluating: vm.isEvaluatingCouncil || vm.isAskingAI,
-                            onPaperTrade: { portfolio.openPaperTrade(from: signal) },
-                            hasOpenPaperTrade: hasOpenPaper
+                            onPaperTrade: { requestPaperTrade(for: signal) },
+                            hasOpenPaperTrade: hasOpenPaper,
+                            disciplineStatus: psychology.disciplineSnapshot.status
                         )
                     } else if vm.isEvaluatingCouncil || vm.isLoading {
                         ProgressView("Running Quant Council…").padding(.top, Theme.Spacing.xxl)
@@ -482,25 +509,7 @@ struct ChartCouncilSheet: View {
                     }
 
                     if let signal = vm.signal {
-                        let weights = portfolio.effectiveWeights(symbol: vm.symbol, timeframe: vm.timeframe)
-                        let activeMode: SignalMode = vm.aiOutcome != nil ? .ai : settings.signalMode
-                        ForEach(signal.votes) { vote in
-                            let stat = AdaptiveWeightEngine.stats(
-                                for: vote.expert,
-                                symbol: vm.symbol,
-                                timeframe: vm.timeframe,
-                                samples: portfolio.expertSamples
-                            )
-                            ExpandableExpertVoteCard(
-                                expert: vote.expert,
-                                vote: vote,
-                                stat: stat,
-                                effectiveWeight: weights[vote.expert] ?? 1.0,
-                                isOn: .constant(settings.isEnabled(vote.expert)),
-                                mode: activeMode,
-                                showToggle: false
-                            )
-                        }
+                        votesSection(for: signal)
                     }
                 }
                 .padding(Theme.Spacing.lg)
@@ -520,6 +529,74 @@ struct ChartCouncilSheet: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .onAppear {
+                refreshDiscipline()
+            }
+            .confirmationDialog("Discipline Warning", isPresented: $showWarningConfirm, titleVisibility: .visible) {
+                if let sig = pendingWarningSignal {
+                    Button("Open Paper \(sig.side.label) Anyway", role: .destructive) {
+                        executePaperTrade(for: sig)
+                        pendingWarningSignal = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingWarningSignal = nil
+                }
+            } message: {
+                if case .warning(let reasons) = psychology.disciplineSnapshot.status {
+                    Text(reasons.joined(separator: "\n"))
+                } else {
+                    Text("A discipline warning is active. Confirm you want to open this paper trade.")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func votesSection(for signal: CouncilSignal) -> some View {
+        let weights = portfolio.effectiveWeights(symbol: vm.symbol, timeframe: vm.timeframe)
+        let activeMode: SignalMode = vm.aiOutcome != nil ? .ai : settings.signalMode
+        ForEach(signal.votes) { vote in
+            let stat = AdaptiveWeightEngine.stats(
+                for: vote.expert,
+                symbol: vm.symbol,
+                timeframe: vm.timeframe,
+                samples: portfolio.expertSamples
+            )
+            ExpandableExpertVoteCard(
+                expert: vote.expert,
+                vote: vote,
+                stat: stat,
+                effectiveWeight: weights[vote.expert] ?? 1.0,
+                isOn: .constant(settings.isEnabled(vote.expert)),
+                mode: activeMode,
+                showToggle: false
+            )
+        }
+    }
+
+    private func refreshDiscipline() {
+        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+    }
+
+    private func requestPaperTrade(for signal: CouncilSignal) {
+        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        switch snap.status {
+        case .locked:
+            return
+        case .warning:
+            pendingWarningSignal = signal
+            showWarningConfirm = true
+        case .clear:
+            executePaperTrade(for: signal)
+        }
+    }
+
+    private func executePaperTrade(for signal: CouncilSignal) {
+        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        guard !snap.status.isLocked else { return }
+        if portfolio.openPaperTrade(from: signal) != nil {
+            refreshDiscipline()
         }
     }
 
@@ -649,6 +726,7 @@ struct FullScreenChart: View {
     let council = CouncilRunner(market: market, settings: settings, secretStore: store)
     let portfolio = PortfolioStore(settings: settings)
     let alerts = AlertService(settings: settings, secretStore: store)
+    let psychology = PsychologyStore(settings: settings, secretStore: store)
     let router = AppRouter()
     NavigationStack {
         ChartScreen(symbol: "BTCUSDT", timeframe: .m15, market: .futures)
@@ -659,6 +737,7 @@ struct FullScreenChart: View {
     .environment(council)
     .environment(portfolio)
     .environment(alerts)
+    .environment(psychology)
     .environment(router)
     .preferredColorScheme(.dark)
 }

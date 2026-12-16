@@ -1,17 +1,20 @@
 import SwiftUI
 import Charts
 
-/// Portfolio tab: paper account balance, equity curve, open & closed paper trades,
-/// per-expert leaderboard (tappable to ExpertDetailStatsView), historical Backtest, and signal history.
+/// Portfolio tab: Discipline Guard banner, paper account balance, equity curve, open & closed paper trades,
+/// per-expert leaderboard (tappable to ExpertDetailStatsView), historical Backtest, Trade Journal & Weekly AI Review, and signal history.
 struct PortfolioView: View {
     @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
     @Environment(AppSettings.self) private var settings
+    @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum SectionTab: String, CaseIterable, Identifiable {
         case positions = "Positions"
         case leaderboard = "Leaderboard"
         case backtest = "Backtest"
+        case journal = "Journal"
         case signals = "Signals"
 
         var id: String { rawValue }
@@ -21,7 +24,26 @@ struct PortfolioView: View {
             case .positions: return "briefcase.fill"
             case .leaderboard: return "trophy.fill"
             case .backtest: return "clock.arrow.circlepath"
+            case .journal: return "book.closed.fill"
             case .signals: return "waveform.path.ecg"
+            }
+        }
+    }
+
+    private enum PortfolioSheet: Identifiable {
+        case journalNew
+        case journalForPosition(PaperPosition)
+        case journalEdit(JournalEntry)
+        case editStopLoss(PaperPosition)
+        case weeklyReview
+
+        var id: String {
+            switch self {
+            case .journalNew: return "journal-new"
+            case .journalForPosition(let p): return "journal-pos-\(p.id.uuidString)"
+            case .journalEdit(let e): return "journal-edit-\(e.id.uuidString)"
+            case .editStopLoss(let p): return "edit-sl-\(p.id.uuidString)"
+            case .weeklyReview: return "weekly-review"
             }
         }
     }
@@ -30,6 +52,7 @@ struct PortfolioView: View {
     @State private var filterSymbol: String? = nil
     @State private var filterTimeframe: Timeframe? = nil
     @State private var showResetConfirm = false
+    @State private var activeSheet: PortfolioSheet? = nil
 
     private var stats: PortfolioStats { portfolio.stats }
 
@@ -37,11 +60,17 @@ struct PortfolioView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: Theme.Spacing.md) {
+                    DisciplineBanner(
+                        status: psychology.disciplineSnapshot.status,
+                        onLockExpired: refreshDiscipline,
+                        onOpenSettings: { router.openSettings() }
+                    )
+
                     accountHeroCard
 
                     PortfolioSectionBar(selection: $activeTab)
 
-                    if activeTab != .backtest {
+                    if activeTab != .backtest && activeTab != .journal {
                         kpiGrid
                         if stats.equityCurve.count > 1 {
                             equityCurveCard
@@ -55,12 +84,14 @@ struct PortfolioView: View {
                         leaderboardSection
                     case .backtest:
                         BacktestView()
+                    case .journal:
+                        JournalView(
+                            onCreateEntry: { activeSheet = .journalNew },
+                            onEditEntry: { activeSheet = .journalEdit($0) },
+                            onOpenWeeklyReview: { activeSheet = .weeklyReview }
+                        )
                     case .signals:
                         signalsSection
-                    }
-
-                    if activeTab != .backtest {
-                        roadmapFooter
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.lg)
@@ -71,6 +102,17 @@ struct PortfolioView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button {
+                            activeSheet = .journalNew
+                        } label: {
+                            Label("New Journal Entry", systemImage: "square.and.pencil")
+                        }
+                        Button {
+                            activeSheet = .weeklyReview
+                        } label: {
+                            Label("Weekly AI Review", systemImage: "sparkles")
+                        }
+                        Divider()
                         Button(role: .destructive) {
                             showResetConfirm = true
                         } label: {
@@ -79,16 +121,29 @@ struct PortfolioView: View {
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
-                    .accessibilityLabel("Paper account options")
+                    .accessibilityLabel("Portfolio options")
                 }
             }
             .confirmationDialog("Reset paper account?", isPresented: $showResetConfirm, titleVisibility: .visible) {
                 Button("Reset to $\(Format.price(settings.paperStartingBalance))", role: .destructive) {
                     portfolio.resetPaperAccount()
+                    refreshDiscipline()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This clears all paper trades, signal history, and tracked expert win rates.")
+                Text("This clears all paper trades, signal history, and tracked expert win rates. Your Trade Journal entries are preserved.")
+            }
+            .sheet(item: $activeSheet) { sheet in
+                sheetDestination(for: sheet)
+            }
+            .onAppear {
+                refreshDiscipline()
+            }
+            .onChange(of: portfolio.positions) { _, _ in
+                refreshDiscipline()
+            }
+            .onChange(of: psychology.config) { _, _ in
+                refreshDiscipline()
             }
             .navigationDestination(for: ChartRoute.self) { route in
                 ChartScreen(
@@ -100,10 +155,39 @@ struct PortfolioView: View {
         }
     }
 
+    @ViewBuilder
+    private func sheetDestination(for sheet: PortfolioSheet) -> some View {
+        switch sheet {
+        case .journalNew:
+            JournalEntrySheet(mode: .newStandalone)
+        case .journalForPosition(let pos):
+            if let existing = psychology.entry(forPositionID: pos.id) {
+                JournalEntrySheet(mode: .edit(existing, linkedPosition: pos))
+            } else {
+                JournalEntrySheet(mode: .newFromPosition(pos))
+            }
+        case .journalEdit(let entry):
+            let linkedPos = entry.positionID.flatMap { id in
+                portfolio.positions.first(where: { $0.id == id })
+            }
+            JournalEntrySheet(mode: .edit(entry, linkedPosition: linkedPos))
+        case .editStopLoss(let pos):
+            EditStopLossSheet(position: pos)
+                .presentationDetents([.medium, .large])
+        case .weeklyReview:
+            WeeklyAIReviewSheet()
+        }
+    }
+
+    private func refreshDiscipline() {
+        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+    }
+
     // MARK: - Hero Balance Card (Content Layer)
 
     private var accountHeroCard: some View {
         let pnlColor = Theme.change(stats.totalPnL)
+        let isLocked = psychology.disciplineSnapshot.status.isLocked
         return SurfaceCard(cornerRadius: Theme.Radius.card, tint: stats.totalPnL == 0 ? nil : pnlColor, padding: Theme.Spacing.lg) {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 HStack {
@@ -115,6 +199,19 @@ struct PortfolioView: View {
                             .padding(.horizontal, Theme.Spacing.sm)
                             .padding(.vertical, Theme.Spacing.xs)
                             .background((settings.autoPaperTrade ? Theme.up : Theme.amber).opacity(0.16), in: .capsule)
+                        if isLocked {
+                            HStack(spacing: 2) {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption2.weight(.bold))
+                                    .accessibilityHidden(true)
+                                Text("LOCKED")
+                                    .font(.caption2.weight(.heavy))
+                            }
+                            .foregroundStyle(Theme.down)
+                            .padding(.horizontal, Theme.Spacing.sm)
+                            .padding(.vertical, Theme.Spacing.xs)
+                            .background(Theme.down.opacity(0.16), in: .capsule)
+                        }
                     }
                     Spacer()
                     Text("\(stats.openCount) open · \(stats.closedCount) closed")
@@ -271,9 +368,15 @@ struct PortfolioView: View {
                 SectionHeader(title: "Open positions", icon: "flame.fill", trailing: "\(portfolio.openPositions.count)")
                     .padding(.horizontal, Theme.Spacing.xs)
                 ForEach(portfolio.openPositions) { pos in
-                    PaperPositionCard(position: pos) {
-                        portfolio.closePosition(id: pos.id)
-                    }
+                    let linkedEntry = psychology.entry(forPositionID: pos.id)
+                    PaperPositionCard(
+                        position: pos,
+                        hasJournalEntry: linkedEntry != nil,
+                        journalMood: linkedEntry?.mood,
+                        onEditStopLoss: { activeSheet = .editStopLoss(pos) },
+                        onJournal: { activeSheet = .journalForPosition(pos) },
+                        onClose: { portfolio.closePosition(id: pos.id) }
+                    )
                 }
             }
 
@@ -282,7 +385,15 @@ struct PortfolioView: View {
                     .padding(.horizontal, Theme.Spacing.xs)
                     .padding(.top, Theme.Spacing.xs)
                 ForEach(portfolio.closedPositions.prefix(30)) { pos in
-                    PaperPositionCard(position: pos, onClose: nil)
+                    let linkedEntry = psychology.entry(forPositionID: pos.id)
+                    PaperPositionCard(
+                        position: pos,
+                        hasJournalEntry: linkedEntry != nil,
+                        journalMood: linkedEntry?.mood,
+                        onEditStopLoss: nil,
+                        onJournal: { activeSheet = .journalForPosition(pos) },
+                        onClose: nil
+                    )
                 }
             }
         }
@@ -394,35 +505,6 @@ struct PortfolioView: View {
             }
         }
     }
-
-    // MARK: - Upcoming Phases Footer (Phase 4 preserved until M2)
-
-    private var roadmapFooter: some View {
-        VStack(spacing: Theme.Spacing.sm) {
-            roadmapCard("Trade journal & discipline guard", "Mood/thesis logging, weekly AI review, daily loss limit & tilt lock.", "lock.shield.fill", 4)
-        }
-        .padding(.top, Theme.Spacing.sm)
-    }
-
-    private func roadmapCard(_ title: String, _ text: String, _ icon: String, _ phase: Int) -> some View {
-        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.md) {
-            HStack(alignment: .top, spacing: Theme.Spacing.md) {
-                Image(systemName: icon)
-                    .font(.headline).foregroundStyle(Theme.violet)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.violet.opacity(0.14), in: .circle)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                    HStack {
-                        Text(title).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        PhaseBadge(phase: phase)
-                    }
-                    Text(text).font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
 }
 
 // MARK: - Control-Layer Section Pill Bar
@@ -467,6 +549,10 @@ private struct PortfolioSectionBar: View {
 
 struct PaperPositionCard: View {
     let position: PaperPosition
+    var hasJournalEntry: Bool = false
+    var journalMood: TradingMood? = nil
+    var onEditStopLoss: (() -> Void)? = nil
+    var onJournal: (() -> Void)? = nil
     let onClose: (() -> Void)?
 
     private var pnlColor: Color { Theme.change(position.totalPnL) }
@@ -489,8 +575,14 @@ struct PaperPositionCard: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.secondary)
                         }
-                        Text("\(position.status.label) · \(position.openedAt, style: .relative) ago")
-                            .font(.caption2).foregroundStyle(.secondary)
+                        HStack(spacing: Theme.Spacing.sm) {
+                            Text("\(position.status.label) · \(position.openedAt, style: .relative) ago")
+                                .font(.caption2).foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            if hasJournalEntry {
+                                linkedMoodBadge
+                            }
+                        }
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
@@ -511,20 +603,110 @@ struct PaperPositionCard: View {
                     levelPill("TP3", position.tp3, Theme.up, hit: position.tp3Hit)
                 }
 
-                if position.isOpen, let onClose {
-                    HStack {
+                if position.isOpen {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                         Text("Last \(Format.price(position.lastPrice)) · Rem \(Int((position.remainingFraction * 100).rounded()))%")
                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
-                        Spacer()
-                        Button(role: .destructive, action: onClose) {
-                            Text("Close Position")
-                                .font(.caption.weight(.semibold))
-                                .frame(minHeight: 44)
+
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: Theme.Spacing.sm) {
+                                openActionButtons
+                            }
+                            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                                HStack(spacing: Theme.Spacing.sm) {
+                                    journalButton(closedStyle: false)
+                                    editSLButton
+                                }
+                                closeButton
+                            }
                         }
-                        .buttonStyle(.glass)
+                    }
+                } else if onJournal != nil {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        if hasJournalEntry {
+                            linkedMoodBadge
+                        } else {
+                            Text("No reflection logged")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer(minLength: Theme.Spacing.xs)
+                        journalButton(closedStyle: true)
                     }
                 }
             }
+        }
+    }
+
+    private var linkedMoodBadge: some View {
+        let color = journalMood?.accentColor ?? Theme.violet
+        let icon = journalMood?.sfSymbol ?? "book.closed.fill"
+        let label = journalMood?.displayName ?? "Journaled"
+        return HStack(spacing: 2) {
+            Image(systemName: icon)
+                .font(.caption2.weight(.bold))
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, Theme.Spacing.sm)
+        .padding(.vertical, 2)
+        .background(color.opacity(0.15), in: .capsule)
+    }
+
+    @ViewBuilder
+    private var openActionButtons: some View {
+        journalButton(closedStyle: false)
+        editSLButton
+        Spacer(minLength: 0)
+        closeButton
+    }
+
+    @ViewBuilder
+    private func journalButton(closedStyle: Bool) -> some View {
+        if let onJournal {
+            Button(action: onJournal) {
+                Label(
+                    hasJournalEntry ? "Edit Note" : (closedStyle ? "Reflect" : "Journal"),
+                    systemImage: hasJournalEntry ? "book.closed.fill" : "square.and.pencil"
+                )
+                .font(.caption.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .tint(hasJournalEntry ? Theme.violet : nil)
+            .accessibilityLabel(
+                hasJournalEntry
+                    ? "Edit linked journal entry for \(Symbol.base(of: position.symbol))"
+                    : "Journal trade for \(Symbol.base(of: position.symbol))"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var editSLButton: some View {
+        if let onEditStopLoss {
+            Button(action: onEditStopLoss) {
+                Label("Edit SL", systemImage: "slider.horizontal.3")
+                    .font(.caption.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel("Edit stop-loss for \(Symbol.base(of: position.symbol))")
+        }
+    }
+
+    @ViewBuilder
+    private var closeButton: some View {
+        if let onClose {
+            Button(role: .destructive, action: onClose) {
+                Text("Close")
+                    .font(.caption.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.glass)
+            .accessibilityLabel("Close \(Symbol.base(of: position.symbol)) position")
         }
     }
 
@@ -617,6 +799,290 @@ struct LeaderboardRow: View {
     }
 }
 
+// MARK: - Stop-Loss Edit Sheet (Zero Stacked Sheets)
+
+private struct EditStopLossSheet: View {
+    let position: PaperPosition
+
+    @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var slText: String
+    @State private var validationWarning: String? = nil
+    @State private var pendingWidenWarning: String? = nil
+    @State private var pendingProposedSL: Double? = nil
+    @State private var showWidenConfirm: Bool = false
+    @FocusState private var isFieldFocused: Bool
+
+    init(position: PaperPosition) {
+        self.position = position
+        let decimals = Format.decimals(for: position.activeStopLoss)
+        _slText = State(initialValue: String(format: "%.\(decimals)f", position.activeStopLoss))
+    }
+
+    private var parsedProposedSL: Double? {
+        let cleaned = slText
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: ",", with: "")
+            .replacingOccurrences(of: "$", with: "")
+        guard !cleaned.isEmpty, let value = Double(cleaned), value.isFinite else { return nil }
+        return value
+    }
+
+    private var canMoveToBreakeven: Bool {
+        switch position.side {
+        case .long: return position.lastPrice > position.entryPrice && position.activeStopLoss < position.entryPrice
+        case .short: return position.lastPrice < position.entryPrice && position.activeStopLoss > position.entryPrice
+        case .neutral: return false
+        }
+    }
+
+    private var immediateTriggerWarning: String? {
+        guard let proposed = parsedProposedSL, proposed > 0 else { return nil }
+        switch position.side {
+        case .long where proposed >= position.lastPrice:
+            return "Proposed SL is at or above current market price and will trigger immediately on the next tick."
+        case .short where proposed <= position.lastPrice:
+            return "Proposed SL is at or below current market price and will trigger immediately on the next tick."
+        default:
+            return nil
+        }
+    }
+
+    private var liveDisciplineWarning: String? {
+        guard let proposed = parsedProposedSL else { return nil }
+        return psychology.validateStopLossChange(
+            side: position.side,
+            entry: position.entryPrice,
+            currentSL: position.activeStopLoss,
+            proposedSL: proposed
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: Theme.Spacing.md) {
+                    contextCard
+                    inputCard
+                }
+                .padding(Theme.Spacing.lg)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(AppBackground())
+            .navigationTitle("Edit Stop-Loss")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { isFieldFocused = false }
+                        .fontWeight(.semibold)
+                }
+            }
+            .confirmationDialog(
+                "Stop-Loss Discipline Warning",
+                isPresented: $showWidenConfirm,
+                titleVisibility: .visible
+            ) {
+                Button("Widen Stop-Loss Anyway", role: .destructive) {
+                    if let proposed = pendingProposedSL {
+                        applyStopLoss(proposed, violatedDiscipline: true)
+                    }
+                }
+                Button("Keep Current SL", role: .cancel) {
+                    pendingProposedSL = nil
+                    pendingWidenWarning = nil
+                }
+            } message: {
+                Text(pendingWidenWarning ?? "Widening your stop-loss violates your planned risk.")
+            }
+        }
+    }
+
+    private var contextCard: some View {
+        SurfaceCard(cornerRadius: Theme.Radius.xl, tint: position.side.color, padding: Theme.Spacing.md) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    CoinAvatar(base: Symbol.base(of: position.symbol), size: 32)
+                    Text("\(Symbol.base(of: position.symbol))/USDT")
+                        .font(.subheadline.weight(.bold))
+                    Text(position.side.label)
+                        .font(.caption2.weight(.heavy))
+                        .foregroundStyle(position.side == .long ? .black : .white)
+                        .padding(.horizontal, Theme.Spacing.sm)
+                        .padding(.vertical, 2)
+                        .background(position.side.color, in: .capsule)
+                    Spacer()
+                }
+
+                HStack(spacing: Theme.Spacing.md) {
+                    priceReadout("Entry", position.entryPrice, Theme.cyan)
+                    Spacer(minLength: 0)
+                    priceReadout("Last", position.lastPrice, .primary)
+                    Spacer(minLength: 0)
+                    priceReadout("Current SL", position.activeStopLoss, Theme.down)
+                }
+            }
+        }
+    }
+
+    private var inputCard: some View {
+        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Text("New Stop-Loss Price")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+
+                    TextField(Format.price(position.activeStopLoss), text: $slText)
+                        .keyboardType(.decimalPad)
+                        .submitLabel(.done)
+                        .font(.body.monospacedDigit())
+                        .focused($isFieldFocused)
+                        .padding(.horizontal, Theme.Spacing.md)
+                        .frame(minHeight: 44)
+                        .background(
+                            Theme.surfaceElevated,
+                            in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous)
+                        )
+                        .accessibilityLabel("New Stop-Loss Price")
+                        .onChange(of: slText) { _, _ in
+                            validationWarning = nil
+                        }
+                }
+
+                if let warning = validationWarning ?? liveDisciplineWarning {
+                    Label(warning, systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let triggerWarn = immediateTriggerWarning {
+                    Label(triggerWarn, systemImage: "bolt.trianglebadge.exclamationmark.fill")
+                        .font(.caption)
+                        .foregroundStyle(Theme.down)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                HStack(spacing: Theme.Spacing.sm) {
+                    if canMoveToBreakeven {
+                        Button {
+                            let d = Format.decimals(for: position.entryPrice)
+                            slText = String(format: "%.\(d)f", position.entryPrice)
+                            validationWarning = nil
+                        } label: {
+                            Label("Move to Breakeven", systemImage: "equal.circle.fill")
+                                .font(.caption.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .buttonStyle(.glass)
+                    }
+
+                    Button(role: .destructive) {
+                        slText = ""
+                        let guardMsg = psychology.validateStopLossChange(
+                            side: position.side,
+                            entry: position.entryPrice,
+                            currentSL: position.activeStopLoss,
+                            proposedSL: nil
+                        ) ?? DisciplineGuard.validateStopLossChange(
+                            side: position.side,
+                            entry: position.entryPrice,
+                            currentSL: position.activeStopLoss,
+                            proposedSL: nil
+                        )
+                        validationWarning = guardMsg ?? "Removing your stop-loss exposes this trade to uncapped downside risk."
+                    } label: {
+                        Label("Remove Stop-Loss", systemImage: "shield.slash")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.glass)
+                }
+
+                Button {
+                    attemptSaveStopLoss()
+                } label: {
+                    Label("Update Stop-Loss", systemImage: "checkmark.shield.fill")
+                        .font(.subheadline.weight(.bold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
+            }
+        }
+    }
+
+    private func priceReadout(_ title: String, _ price: Double, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            Text(Format.price(price))
+                .font(.caption.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func attemptSaveStopLoss() {
+        let trimmed = slText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            let msg = psychology.validateStopLossChange(
+                side: position.side,
+                entry: position.entryPrice,
+                currentSL: position.activeStopLoss,
+                proposedSL: nil
+            ) ?? DisciplineGuard.validateStopLossChange(
+                side: position.side,
+                entry: position.entryPrice,
+                currentSL: position.activeStopLoss,
+                proposedSL: nil
+            )
+            validationWarning = msg ?? "A positive stop-loss price is mandatory for paper positions."
+            return
+        }
+
+        guard let proposed = parsedProposedSL, proposed > 0 else {
+            validationWarning = DisciplineGuard.validateStopLossChange(
+                side: position.side,
+                entry: position.entryPrice,
+                currentSL: position.activeStopLoss,
+                proposedSL: -1
+            ) ?? "Stop-loss must be a valid positive price."
+            return
+        }
+
+        if let warning = psychology.validateStopLossChange(
+            side: position.side,
+            entry: position.entryPrice,
+            currentSL: position.activeStopLoss,
+            proposedSL: proposed
+        ) {
+            pendingProposedSL = proposed
+            pendingWidenWarning = warning
+            showWidenConfirm = true
+        } else {
+            applyStopLoss(proposed, violatedDiscipline: false)
+        }
+    }
+
+    private func applyStopLoss(_ newStopLoss: Double, violatedDiscipline: Bool) {
+        if portfolio.updateStopLoss(positionID: position.id, newStopLoss: newStopLoss), violatedDiscipline {
+            if var linked = psychology.entry(forPositionID: position.id) {
+                linked.slDisciplineFollowed = false
+                linked.updatedAt = Date()
+                psychology.saveEntry(linked)
+            }
+        }
+        dismiss()
+    }
+}
+
 #Preview("Portfolio") {
     let settings = AppSettings(defaults: UserDefaults(suiteName: "preview.portfolio") ?? .standard)
     let market = MarketDataService(settings: settings)
@@ -624,6 +1090,7 @@ struct LeaderboardRow: View {
     let council = CouncilRunner(market: market, settings: settings)
     let portfolio = PortfolioStore(settings: settings)
     let backtest = BacktestStore(market: market, settings: settings)
+    let psychology = PsychologyStore(settings: settings, secretStore: InMemorySecretStore())
     let router = AppRouter()
     let alerts = AlertService(settings: settings)
     PortfolioView()
@@ -633,6 +1100,7 @@ struct LeaderboardRow: View {
         .environment(council)
         .environment(portfolio)
         .environment(backtest)
+        .environment(psychology)
         .environment(router)
         .environment(alerts)
         .preferredColorScheme(.dark)

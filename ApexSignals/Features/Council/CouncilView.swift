@@ -9,6 +9,7 @@ struct CouncilView: View {
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(WatchlistStore.self) private var watchlist
     @Environment(AlertService.self) private var alerts
+    @Environment(PsychologyStore.self) private var psychology
     @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -17,6 +18,8 @@ struct CouncilView: View {
     @State private var selectedMarket: MarketType = .futures
     @State private var didSyncDefaults = false
     @State private var lastAlertResult: AlertDispatchResult?
+    @State private var pendingWarningSignal: CouncilSignal? = nil
+    @State private var showWarningConfirm = false
 
     private var availableSymbols: [String] {
         var list = watchlist.symbols
@@ -87,14 +90,21 @@ struct CouncilView: View {
                 LazyVStack(spacing: Theme.Spacing.md) {
                     pairSelectorBar
 
+                    DisciplineBanner(
+                        status: psychology.disciplineSnapshot.status,
+                        onLockExpired: refreshDiscipline,
+                        onOpenSettings: { router.openSettings() }
+                    )
+
                     signalEngineCard(mode: $settings.signalMode)
 
                     if let signal = displayedSignal {
                         ConfidenceGaugeCard(
                             signal: signal,
                             isEvaluating: isEvaluatingQuant || isAskingAI,
-                            onPaperTrade: { portfolio.openPaperTrade(from: signal) },
-                            hasOpenPaperTrade: hasOpenPaper
+                            onPaperTrade: { requestPaperTrade(for: signal) },
+                            hasOpenPaperTrade: hasOpenPaper,
+                            disciplineStatus: psychology.disciplineSnapshot.status
                         )
                     } else if isEvaluatingQuant {
                         SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.xl) {
@@ -122,41 +132,7 @@ struct CouncilView: View {
                         MarketContextStrip(context: context)
                     }
 
-                    HStack {
-                        Text("Expert votes").font(.headline)
-                        Spacer()
-                        Text(settings.useAdaptiveWeights ? "Adaptive weights ON" : "Manual weights")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Theme.cyan)
-                        Text("· \(settings.enabledExperts.count)/\(Expert.allCases.count)")
-                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    }
-                    .padding(.horizontal, Theme.Spacing.xs)
-                    .padding(.top, Theme.Spacing.xs)
-
-                    let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
-                    let activeMode: SignalMode = showingAIOutcome ? .ai : settings.signalMode
-                    ForEach(Expert.allCases) { expert in
-                        let vote = displayedSignal?.votes.first(where: { $0.expert == expert })
-                        let stat = AdaptiveWeightEngine.stats(
-                            for: expert,
-                            symbol: selectedSymbol,
-                            timeframe: selectedTimeframe,
-                            samples: portfolio.expertSamples
-                        )
-                        ExpandableExpertVoteCard(
-                            expert: expert,
-                            vote: vote,
-                            stat: stat,
-                            effectiveWeight: weights[expert] ?? 1.0,
-                            isOn: Binding(get: { settings.isEnabled(expert) },
-                                          set: { newVal in
-                                              settings.setExpert(expert, enabled: newVal)
-                                              Task { await evaluateNow() }
-                                          }),
-                            mode: activeMode
-                        )
-                    }
+                    expertVotesSection
 
                     Text("Tap any expert card to inspect its full reasoning and indicator metrics. Weights adapt automatically to each expert's rolling 50-signal win rate and can be overridden in Settings.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -192,6 +168,7 @@ struct CouncilView: View {
             .refreshable { await evaluateNow() }
             .onAppear {
                 applyPendingCouncilRequest()
+                refreshDiscipline()
             }
             .onChange(of: router.councilRequestNonce) { _, _ in
                 applyPendingCouncilRequest()
@@ -201,6 +178,23 @@ struct CouncilView: View {
             }
             .onChange(of: evaluationKey) { _, _ in
                 lastAlertResult = nil
+            }
+            .confirmationDialog("Discipline Warning", isPresented: $showWarningConfirm, titleVisibility: .visible) {
+                if let sig = pendingWarningSignal {
+                    Button("Open Paper \(sig.side.label) Anyway", role: .destructive) {
+                        executePaperTrade(for: sig)
+                        pendingWarningSignal = nil
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingWarningSignal = nil
+                }
+            } message: {
+                if case .warning(let reasons) = psychology.disciplineSnapshot.status {
+                    Text(reasons.joined(separator: "\n"))
+                } else {
+                    Text("A discipline warning is active. Confirm you want to open this paper trade.")
+                }
             }
             .task(id: evaluationKey) {
                 if !didSyncDefaults {
@@ -223,6 +217,70 @@ struct CouncilView: View {
             }
             .sensoryFeedback(.selection, trigger: selectedSymbol) { _, _ in settings.haptics }
             .sensoryFeedback(.selection, trigger: selectedTimeframe) { _, _ in settings.haptics }
+        }
+    }
+
+    @ViewBuilder
+    private var expertVotesSection: some View {
+        HStack {
+            Text("Expert votes").font(.headline)
+            Spacer()
+            Text(settings.useAdaptiveWeights ? "Adaptive weights ON" : "Manual weights")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(Theme.cyan)
+            Text("· \(settings.enabledExperts.count)/\(Expert.allCases.count)")
+                .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .padding(.horizontal, Theme.Spacing.xs)
+        .padding(.top, Theme.Spacing.xs)
+
+        let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
+        let activeMode: SignalMode = showingAIOutcome ? .ai : settings.signalMode
+        ForEach(Expert.allCases) { expert in
+            let vote = displayedSignal?.votes.first(where: { $0.expert == expert })
+            let stat = AdaptiveWeightEngine.stats(
+                for: expert,
+                symbol: selectedSymbol,
+                timeframe: selectedTimeframe,
+                samples: portfolio.expertSamples
+            )
+            ExpandableExpertVoteCard(
+                expert: expert,
+                vote: vote,
+                stat: stat,
+                effectiveWeight: weights[expert] ?? 1.0,
+                isOn: Binding(get: { settings.isEnabled(expert) },
+                              set: { newVal in
+                                  settings.setExpert(expert, enabled: newVal)
+                                  Task { await evaluateNow() }
+                              }),
+                mode: activeMode
+            )
+        }
+    }
+
+    private func refreshDiscipline() {
+        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+    }
+
+    private func requestPaperTrade(for signal: CouncilSignal) {
+        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        switch snap.status {
+        case .locked:
+            return
+        case .warning:
+            pendingWarningSignal = signal
+            showWarningConfirm = true
+        case .clear:
+            executePaperTrade(for: signal)
+        }
+    }
+
+    private func executePaperTrade(for signal: CouncilSignal) {
+        let snap = psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+        guard !snap.status.isLocked else { return }
+        if portfolio.openPaperTrade(from: signal) != nil {
+            refreshDiscipline()
         }
     }
 
@@ -444,6 +502,7 @@ struct CouncilView: View {
     let council = CouncilRunner(market: market, settings: settings, secretStore: store)
     let portfolio = PortfolioStore(settings: settings)
     let alerts = AlertService(settings: settings, secretStore: store)
+    let psychology = PsychologyStore(settings: settings, secretStore: store)
     let router = AppRouter()
     CouncilView()
         .environment(settings)
@@ -452,6 +511,7 @@ struct CouncilView: View {
         .environment(council)
         .environment(portfolio)
         .environment(alerts)
+        .environment(psychology)
         .environment(router)
         .preferredColorScheme(.dark)
 }

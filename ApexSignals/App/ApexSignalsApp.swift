@@ -13,6 +13,7 @@ struct ApexSignalsApp: App {
     @State private var scanner: ScannerService
     @State private var backtest: BacktestStore
     @State private var alerts: AlertService
+    @State private var psychology: PsychologyStore
 
     init() {
         let container = PersistenceController.makeContainer()
@@ -28,6 +29,29 @@ struct ApexSignalsApp: App {
         let backtest = BacktestStore(market: market, settings: settings)
         let alerts = AlertService(settings: settings)
 
+        let psychology = PsychologyStore(settings: settings, secretStore: KeychainSecretStore())
+        psychology.attach(modelContext: container.mainContext)
+
+        // Backfill any closed position outcomes into linked journal entries and compute initial guard snapshot.
+        for closed in portfolio.closedPositions {
+            psychology.syncOutcome(for: closed)
+        }
+        psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+
+        portfolio.isEntryLocked = { [weak psychology, weak portfolio] in
+            guard let psychology, let portfolio else { return false }
+            return psychology.refreshDiscipline(
+                positions: portfolio.positions,
+                accountEquity: portfolio.stats.equity
+            ).status.isLocked
+        }
+        portfolio.onPositionClosed = { [weak psychology] closed in
+            psychology?.syncOutcome(for: closed)
+        }
+        portfolio.onPortfolioChanged = { [weak psychology] positions, equity in
+            psychology?.refreshDiscipline(positions: positions, accountEquity: equity)
+        }
+
         watchlist.onTickersUpdated = { [weak portfolio] tickers in
             portfolio?.updatePrices(from: tickers)
         }
@@ -42,6 +66,7 @@ struct ApexSignalsApp: App {
         _scanner = State(initialValue: scanner)
         _backtest = State(initialValue: backtest)
         _alerts = State(initialValue: alerts)
+        _psychology = State(initialValue: psychology)
     }
 
     var body: some Scene {
@@ -56,6 +81,7 @@ struct ApexSignalsApp: App {
                 .environment(scanner)
                 .environment(backtest)
                 .environment(alerts)
+                .environment(psychology)
         }
         .modelContainer(modelContainer)
     }
@@ -64,6 +90,8 @@ struct ApexSignalsApp: App {
 struct RootView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(WatchlistStore.self) private var watchlist
+    @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
     @Environment(AppRouter.self) private var router
     @Environment(AlertService.self) private var alerts
     @Environment(\.scenePhase) private var scenePhase
@@ -99,13 +127,19 @@ struct RootView: View {
             case .background:
                 wentToBackground = true
                 watchlist.stop()
-            case .active where wentToBackground:
-                wentToBackground = false
-                Task { await watchlist.start() }
-                Task { await alerts.refreshAuthorizationStatus() }
+            case .active:
+                psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
+                if wentToBackground {
+                    wentToBackground = false
+                    Task { await watchlist.start() }
+                    Task { await alerts.refreshAuthorizationStatus() }
+                }
             default:
                 break
             }
+        }
+        .onChange(of: psychology.config) { _, _ in
+            psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
         }
         .onChange(of: settings.marketType) { _, _ in
             Task { await watchlist.reload() }

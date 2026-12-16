@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(MarketDataService.self) private var market
     @Environment(PortfolioStore.self) private var portfolio
     @Environment(AlertService.self) private var alerts
+    @Environment(PsychologyStore.self) private var psychology
 
     private let balanceChoices: [Double] = [1_000, 5_000, 10_000, 25_000, 100_000]
 
@@ -15,6 +16,20 @@ struct SettingsView: View {
         case (true, false): return "Local · ≥\(pct)%"
         case (false, true): return "Telegram · ≥\(pct)%"
         case (false, false): return "Off"
+        }
+    }
+
+    private var disciplineStatusDescriptor: (text: String, icon: String, color: Color) {
+        guard psychology.config.isEnabled else {
+            return ("Off", "shield.slash", .secondary)
+        }
+        switch psychology.disciplineSnapshot.status {
+        case .locked:
+            return ("Locked", "lock.shield.fill", Theme.down)
+        case .warning:
+            return ("Warning", "exclamationmark.triangle.fill", Theme.amber)
+        case .clear:
+            return ("Active", "checkmark.shield.fill", Theme.up)
         }
     }
 
@@ -81,6 +96,30 @@ struct SettingsView: View {
                     Text("Alerts")
                 } footer: {
                     Text("Get notified locally or via Telegram Bot when actionable signals exceed your confidence threshold.")
+                }
+
+                Section {
+                    let guardInfo = disciplineStatusDescriptor
+                    NavigationLink {
+                        DisciplineSettingsView()
+                    } label: {
+                        LabeledContent("Discipline rules") {
+                            HStack(spacing: Theme.Spacing.xs) {
+                                Image(systemName: guardInfo.icon)
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(guardInfo.color)
+                                    .accessibilityHidden(true)
+                                Text(guardInfo.text)
+                                    .foregroundStyle(guardInfo.color)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Discipline rules, status \(guardInfo.text)")
+                    }
+                } header: {
+                    Text("Discipline Guard")
+                } footer: {
+                    Text("Configure daily loss caps, consecutive-loss tilt lockouts, cooldown timers, overtrade limits, and stop-loss widening warnings.")
                 }
 
                 Section {
@@ -168,6 +207,7 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .task {
                 await alerts.refreshAuthorizationStatus()
+                psychology.refreshDiscipline(positions: portfolio.positions, accountEquity: portfolio.stats.equity)
             }
         }
     }
@@ -604,11 +644,13 @@ extension Bundle {
         AIProvider.gemini.keychainAccount: "AIza-preview-key"
     ])
     let alerts = AlertService(settings: settings, secretStore: previewStore)
+    let psychology = PsychologyStore(settings: settings, secretStore: previewStore)
     SettingsView()
         .environment(settings)
         .environment(market)
         .environment(portfolio)
         .environment(alerts)
+        .environment(psychology)
         .preferredColorScheme(.dark)
 }
 

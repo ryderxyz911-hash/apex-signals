@@ -250,6 +250,93 @@ final class ExpertPerformanceRecord {
     }
 }
 
+@Model
+final class JournalEntryRecord {
+    @Attribute(.unique) var entryID: UUID
+    var createdAt: Date
+    var updatedAt: Date
+    var positionID: UUID?
+    var signalID: UUID?
+    var symbol: String
+    var marketRaw: String
+    var timeframeRaw: String
+    var sideRaw: String
+    var moodRaw: String
+    var preTradeThesis: String
+    var checklistData: Data
+    var postTradeReflection: String
+    var lessonLearned: String
+    var slDisciplineFollowed: Bool
+    var outcomePnL: Double?
+    var outcomeR: Double?
+
+    init(from entry: JournalEntry) {
+        self.entryID = entry.id
+        self.createdAt = entry.createdAt
+        self.updatedAt = entry.updatedAt
+        self.positionID = entry.positionID
+        self.signalID = entry.signalID
+        self.symbol = entry.symbol
+        self.marketRaw = entry.market.rawValue
+        self.timeframeRaw = entry.timeframe.rawValue
+        self.sideRaw = entry.side.rawValue
+        self.moodRaw = entry.mood.rawValue
+        self.preTradeThesis = entry.preTradeThesis
+        self.checklistData = (try? JSONEncoder().encode(entry.checklist)) ?? Data()
+        self.postTradeReflection = entry.postTradeReflection
+        self.lessonLearned = entry.lessonLearned
+        self.slDisciplineFollowed = entry.slDisciplineFollowed
+        self.outcomePnL = entry.outcomePnL
+        self.outcomeR = entry.outcomeR
+    }
+
+    func apply(_ entry: JournalEntry) {
+        self.createdAt = entry.createdAt
+        self.updatedAt = entry.updatedAt
+        self.positionID = entry.positionID
+        self.signalID = entry.signalID
+        self.symbol = entry.symbol
+        self.marketRaw = entry.market.rawValue
+        self.timeframeRaw = entry.timeframe.rawValue
+        self.sideRaw = entry.side.rawValue
+        self.moodRaw = entry.mood.rawValue
+        self.preTradeThesis = entry.preTradeThesis
+        self.checklistData = (try? JSONEncoder().encode(entry.checklist)) ?? Data()
+        self.postTradeReflection = entry.postTradeReflection
+        self.lessonLearned = entry.lessonLearned
+        self.slDisciplineFollowed = entry.slDisciplineFollowed
+        self.outcomePnL = entry.outcomePnL
+        self.outcomeR = entry.outcomeR
+    }
+
+    func toJournalEntry() -> JournalEntry {
+        let market = MarketType(rawValue: marketRaw) ?? .futures
+        let timeframe = Timeframe(rawValue: timeframeRaw) ?? .m15
+        let side = SignalSide(rawValue: sideRaw) ?? .neutral
+        let mood = TradingMood(rawValue: moodRaw) ?? .calm
+        let checklist = (try? JSONDecoder().decode([JournalChecklistItem].self, from: checklistData)) ?? []
+        return JournalEntry(
+            id: entryID,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            positionID: positionID,
+            signalID: signalID,
+            symbol: symbol,
+            market: market,
+            timeframe: timeframe,
+            side: side,
+            mood: mood,
+            preTradeThesis: preTradeThesis,
+            checklist: checklist,
+            postTradeReflection: postTradeReflection,
+            lessonLearned: lessonLearned,
+            slDisciplineFollowed: slDisciplineFollowed,
+            outcomePnL: outcomePnL,
+            outcomeR: outcomeR
+        )
+    }
+}
+
 // MARK: - Persistence Container Factory
 
 enum PersistenceController {
@@ -258,7 +345,8 @@ enum PersistenceController {
         let schema = Schema([
             SignalRecord.self,
             PaperPositionRecord.self,
-            ExpertPerformanceRecord.self
+            ExpertPerformanceRecord.self,
+            JournalEntryRecord.self
         ])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: inMemory)
         if let container = try? ModelContainer(for: schema, configurations: [config]) {
