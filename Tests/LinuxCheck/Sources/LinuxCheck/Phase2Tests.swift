@@ -353,3 +353,153 @@ func runMilestone3CouncilTests() {
           heavySentiment.rawScore < bullSig.rawScore - 20,
           "default=\(String(format: "%+.1f", bullSig.rawScore)) heavyBearSent=\(String(format: "%+.1f", heavySentiment.rawScore))")
 }
+
+func runMilestone5PaperAndWeightsTests() async {
+    // Helper signal factory: LONG at Entry=100, SL=95 (risk=5), TP1=108 (1.6R), TP2=113 (2.6R), TP3=120 (4.0R)
+    let votes: [ExpertVote] = [
+        ExpertVote(expert: .trend, score: 70, confidence: 0.9, weight: 1.0, reasons: ["Bull"], metrics: [:], vetoReason: nil, isActive: true),
+        ExpertVote(expert: .momentum, score: 50, confidence: 0.8, weight: 1.0, reasons: ["Bull"], metrics: [:], vetoReason: nil, isActive: true),
+        ExpertVote(expert: .sentiment, score: -40, confidence: 0.7, weight: 1.0, reasons: ["Bear"], metrics: [:], vetoReason: nil, isActive: true),
+        ExpertVote(expert: .volatility, score: 5, confidence: 0.5, weight: 1.0, reasons: ["Flat"], metrics: [:], vetoReason: nil, isActive: true),
+        ExpertVote(expert: .risk, score: 25, confidence: 0.95, weight: 1.0, reasons: ["OK"], metrics: [:], vetoReason: nil, isActive: true)
+    ]
+    let longPlan = TradePlan(side: .long, entry: 100, stopLoss: 95, tp1: 108, tp2: 113, tp3: 120,
+                             atr: 3.3, riskDistancePercent: 5.0, riskRewardTP1: 1.6, riskRewardTP2: 2.6, riskRewardTP3: 4.0, spotNote: nil)
+    let longSignal = CouncilSignal(id: UUID(), symbol: "BTCUSDT", market: .futures, timeframe: .m15,
+                                   timestamp: Date(timeIntervalSince1970: 1_700_000_000), mode: .quant,
+                                   side: .long, proposedSide: .long, rawScore: 45, confidence: 72,
+                                   votes: votes, htfConfirmations: [], tradePlan: longPlan,
+                                   vetoReasons: [], isVetoed: false, summary: "LONG")
+
+    // 1. Risk-based position sizing: 1% of $10,000 = $100 risk / $5 stop = 20 units ($2,000 notional, < 5x cap)
+    let opened = PaperTradingEngine.openPosition(from: longSignal, accountEquity: 10_000)
+    check("Paper position risk sizing",
+          opened != nil && abs(opened!.quantity - 20.0) < 1e-6 && abs(opened!.riskUSD - 100.0) < 1e-6 && abs(opened!.initialNotionalUSD - 2000.0) < 1e-6,
+          opened.map { "qty=\($0.quantity) risk=$\($0.riskUSD) notional=$\($0.initialNotionalUSD)" } ?? "nil")
+
+    // 2. Spot short blocked cleanly
+    let shortPlan = TradePlan(side: .short, entry: 100, stopLoss: 105, tp1: 92, tp2: 87, tp3: 80,
+                              atr: 3.3, riskDistancePercent: 5.0, riskRewardTP1: 1.6, riskRewardTP2: 2.6, riskRewardTP3: 4.0, spotNote: nil)
+    let spotShortSig = CouncilSignal(id: UUID(), symbol: "BTCUSDT", market: .spot, timeframe: .m15,
+                                     timestamp: Date(), mode: .quant, side: .short, proposedSide: .short,
+                                     rawScore: -45, confidence: 70, votes: votes, htfConfirmations: [],
+                                     tradePlan: shortPlan, vetoReasons: [], isVetoed: false, summary: "SHORT")
+    check("Spot market blocks short paper position", PaperTradingEngine.openPosition(from: spotShortSig, accountEquity: 10_000) == nil)
+
+    // 3. Partial TP1 -> Breakeven Stop -> Locked profit (+0.64R = +$64)
+    if let pos = opened {
+        let (afterTP1, closed1) = PaperTradingEngine.step(pos, price: 108.5, high: 109, low: 101)
+        check("TP1 banks 40% & moves SL to breakeven",
+              !closed1 && afterTP1.tp1Hit && !afterTP1.tp2Hit && abs(afterTP1.remainingFraction - 0.60) < 1e-6 && afterTP1.activeStopLoss == 100.0 && abs(afterTP1.realizedPnL - 64.0) < 1e-6,
+              "rem=\(afterTP1.remainingFraction) sl=\(afterTP1.activeStopLoss) pnl=\(afterTP1.realizedPnL)")
+
+        // Pulls back to entry (100) -> stopped at breakeven, keeps +$64 profit!
+        let (afterBE, closed2) = PaperTradingEngine.step(afterTP1, price: 99.5, high: 103, low: 99.5)
+        check("Breakeven stop after TP1 preserves locked profit",
+              closed2 && afterBE.status == .tp1Hit && abs(afterBE.realizedPnL - 64.0) < 1e-6 && afterBE.remainingFraction == 0)
+
+        // 4. Full runner to TP3: 40% at +8 (+64) + 35% at +13 (+91) + 25% at +20 (+100) = +$255 (+2.55R)
+        let (s1, _) = PaperTradingEngine.step(pos, price: 109, high: 109, low: 100)
+        let (s2, _) = PaperTradingEngine.step(s1, price: 114, high: 114, low: 108)
+        let (s3, closed3) = PaperTradingEngine.step(s2, price: 121, high: 121, low: 113)
+        check("Full TP1+TP2+TP3 partial accounting",
+              closed3 && s3.status == .tp3Hit && abs(s3.realizedPnL - 255.0) < 1e-6 && abs(s3.rMultiple - 2.55) < 1e-6,
+              "pnl=$\(s3.realizedPnL) R=\(String(format: "%.2f", s3.rMultiple))")
+
+        // 5. Conservative intrabar tie-breaker: single bar hitting BOTH SL (95) and TP1 (108) -> stopped out!
+        let (tieRes, tieClosed) = PaperTradingEngine.step(pos, price: 108, high: 110, low: 94)
+        check("Conservative SL-first tie-breaker",
+              tieClosed && tieRes.status == .stoppedOut && abs(tieRes.realizedPnL - (-100.0)) < 1e-6)
+
+        // 6. Expert scoring on winning vs losing trades
+        let winScores = PaperTradingEngine.scoreExperts(for: s3)
+        let trendWin = winScores.first { $0.expert == .trend }
+        let sentWin = winScores.first { $0.expert == .sentiment }
+        let volSample = winScores.first { $0.expert == .volatility }
+        check("Expert scoring on WIN (agrees=WIN, opposes=LOSS, neutral=abstain)",
+              trendWin?.won == true && sentWin?.won == false && volSample == nil)
+
+        let lossScores = PaperTradingEngine.scoreExperts(for: tieRes)
+        let trendLoss = lossScores.first { $0.expert == .trend }
+        let sentLoss = lossScores.first { $0.expert == .sentiment }
+        check("Expert scoring on LOSS (contrarian warning=WIN, agreed=LOSS)",
+              trendLoss?.won == false && sentLoss?.won == true)
+    }
+
+    // 7. Adaptive rolling 50-signal weight calculation + old samples falling out of window
+    var samples: [ExpertOutcomeSample] = []
+    let baseTime: TimeInterval = 1_700_000_000
+    // 20 older losses for Trend, followed by 50 newer wins -> rolling 50 should be 50/50 (100% WR!)
+    for i in 0..<20 {
+        samples.append(ExpertOutcomeSample(id: UUID(), expert: .trend, symbol: "BTCUSDT", timeframe: .m15,
+                                           timestamp: Date(timeIntervalSince1970: baseTime + Double(i) * 60),
+                                           won: false, voteScore: 50, rMultiple: -1, positionID: UUID()))
+    }
+    for i in 0..<50 {
+        samples.append(ExpertOutcomeSample(id: UUID(), expert: .trend, symbol: "BTCUSDT", timeframe: .m15,
+                                           timestamp: Date(timeIntervalSince1970: baseTime + Double(20 + i) * 60),
+                                           won: true, voteScore: 60, rMultiple: 2.0, positionID: UUID()))
+    }
+    // 40 losses + 10 wins for Momentum (20% WR)
+    for i in 0..<50 {
+        samples.append(ExpertOutcomeSample(id: UUID(), expert: .momentum, symbol: "BTCUSDT", timeframe: .m15,
+                                           timestamp: Date(timeIntervalSince1970: baseTime + Double(i) * 60),
+                                           won: i < 10, voteScore: 40, rMultiple: i < 10 ? 1.5 : -1.0, positionID: UUID()))
+    }
+    let trendStats = AdaptiveWeightEngine.stats(for: .trend, symbol: "BTCUSDT", timeframe: .m15, samples: samples)
+    let momStats = AdaptiveWeightEngine.stats(for: .momentum, symbol: "BTCUSDT", timeframe: .m15, samples: samples)
+    check("Adaptive rolling-50 window drops stale trades",
+          trendStats.sampleCount == 50 && trendStats.wins == 50 && trendStats.multiplier >= 1.9,
+          "n=\(trendStats.sampleCount) wins=\(trendStats.wins) mult=\(String(format: "%.2fx", trendStats.multiplier))")
+    check("Adaptive downweights weak 20% WR expert",
+          momStats.sampleCount == 50 && momStats.wins == 10 && momStats.multiplier <= 0.45,
+          "n=\(momStats.sampleCount) wins=\(momStats.wins) mult=\(String(format: "%.2fx", momStats.multiplier))")
+
+    let effBoth = AdaptiveWeightEngine.effectiveWeights(symbol: "BTCUSDT", timeframe: .m15, samples: samples,
+                                                        useAdaptive: true, manualWeights: [.trend: 0.5, .momentum: 2.0])
+    let effManualOnly = AdaptiveWeightEngine.effectiveWeights(symbol: "BTCUSDT", timeframe: .m15, samples: samples,
+                                                              useAdaptive: false, manualWeights: [.trend: 0.5, .momentum: 2.0])
+    check("Manual sliders combine with & override adaptive weights",
+          abs((effBoth[.trend] ?? 0) - trendStats.multiplier * 0.5) < 1e-6 && effManualOnly[.trend] == 0.5 && effManualOnly[.momentum] == 2.0)
+
+    // 8. End-to-end PortfolioStore + Settings persistence on MainActor
+    await MainActor.run {
+        let suite = "apex-m5-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let settings = AppSettings(defaults: defaults)
+        settings.setManualWeight(1.5, for: .trend)
+        settings.useAdaptiveWeights = false
+        settings.paperRiskPercent = 2.0
+        settings.showSignalOverlay = false
+
+        let reloaded = AppSettings(defaults: defaults)
+        check("Phase 2 settings persist",
+              reloaded.manualWeight(for: .trend) == 1.5 && !reloaded.useAdaptiveWeights && reloaded.paperRiskPercent == 2.0 && !reloaded.showSignalOverlay)
+
+        settings.useAdaptiveWeights = true
+        settings.resetManualWeights()
+        settings.paperRiskPercent = 1.0
+
+        let store = PortfolioStore(settings: settings)
+        let pos = store.recordSignal(longSignal, allowAutoPaperTrade: true)
+        check("PortfolioStore auto-opens paper trade", pos != nil && store.openPositions.count == 1 && store.signalHistory.count == 1)
+
+        // Duplicate signal on same symbol/TF shouldn't double-open
+        let dup = store.recordSignal(longSignal, allowAutoPaperTrade: true)
+        check("PortfolioStore prevents duplicate open position", dup == nil && store.openPositions.count == 1)
+
+        // Drive live price ticks through TP1 -> TP2 -> TP3
+        store.updatePrices(from: ["BTCUSDT": Ticker(symbol: "BTCUSDT", lastPrice: 109, changePercent: 9, high24h: 110, low24h: 98, quoteVolume: 1e9)])
+        store.updatePrices(from: ["BTCUSDT": Ticker(symbol: "BTCUSDT", lastPrice: 114, changePercent: 14, high24h: 115, low24h: 98, quoteVolume: 1e9)])
+        store.updatePrices(from: ["BTCUSDT": Ticker(symbol: "BTCUSDT", lastPrice: 121, changePercent: 21, high24h: 122, low24h: 98, quoteVolume: 1e9)])
+
+        check("PortfolioStore live resolution updates stats & leaderboard",
+              store.openPositions.isEmpty
+                && store.closedPositions.count == 1
+                && abs(store.stats.equity - 10_255.0) < 1e-6
+                && store.stats.winRatePercent == 100.0
+                && !store.expertSamples.isEmpty
+                && store.leaderboard(symbol: "BTCUSDT", timeframe: .m15).first?.expert == .trend,
+              "eq=$\(String(format: "%.2f", store.stats.equity)) wr=\(store.stats.winRatePercent ?? 0)% samples=\(store.expertSamples.count)")
+    }
+}

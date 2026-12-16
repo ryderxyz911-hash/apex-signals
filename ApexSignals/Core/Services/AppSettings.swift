@@ -23,6 +23,12 @@ final class AppSettings {
         static let aiModelPrefix = "aiModel."
         static let watchlist = "watchlist"
         static let autoTradingEnabled = "autoTradingEnabled"
+        static let useAdaptiveWeights = "useAdaptiveWeights"
+        static let manualWeightPrefix = "manualWeight."
+        static let autoPaperTrade = "autoPaperTrade"
+        static let paperStartingBalance = "paperStartingBalance"
+        static let paperRiskPercent = "paperRiskPercent"
+        static let showSignalOverlay = "showSignalOverlay"
     }
 
     var primaryExchange: ExchangeID { didSet { defaults.set(primaryExchange.rawValue, forKey: Key.primaryExchange) } }
@@ -32,12 +38,25 @@ final class AppSettings {
     var chartEngine: ChartEngine { didSet { defaults.set(chartEngine.rawValue, forKey: Key.chartEngine) } }
     var showEMA: Bool { didSet { defaults.set(showEMA, forKey: Key.showEMA) } }
     var showVolume: Bool { didSet { defaults.set(showVolume, forKey: Key.showVolume) } }
+    var showSignalOverlay: Bool { didSet { defaults.set(showSignalOverlay, forKey: Key.showSignalOverlay) } }
     var theme: AppTheme { didSet { defaults.set(theme.rawValue, forKey: Key.theme) } }
     var haptics: Bool { didSet { defaults.set(haptics, forKey: Key.haptics) } }
     var signalMode: SignalMode { didSet { defaults.set(signalMode.rawValue, forKey: Key.signalMode) } }
     var enabledExperts: Set<Expert> {
         didSet { defaults.set(enabledExperts.map(\.rawValue).sorted(), forKey: Key.enabledExperts) }
     }
+    var useAdaptiveWeights: Bool { didSet { defaults.set(useAdaptiveWeights, forKey: Key.useAdaptiveWeights) } }
+    /// Manual multiplier slider per expert (0.0 ... 2.0, default 1.0).
+    var manualExpertWeights: [Expert: Double] {
+        didSet {
+            for (expert, weight) in manualExpertWeights {
+                defaults.set(weight, forKey: Key.manualWeightPrefix + expert.rawValue)
+            }
+        }
+    }
+    var autoPaperTrade: Bool { didSet { defaults.set(autoPaperTrade, forKey: Key.autoPaperTrade) } }
+    var paperStartingBalance: Double { didSet { defaults.set(paperStartingBalance, forKey: Key.paperStartingBalance) } }
+    var paperRiskPercent: Double { didSet { defaults.set(paperRiskPercent, forKey: Key.paperRiskPercent) } }
     var aiProvider: AIProvider { didSet { defaults.set(aiProvider.rawValue, forKey: Key.aiProvider) } }
     var aiModels: [AIProvider: String] {
         didSet { for (p, m) in aiModels { defaults.set(m, forKey: Key.aiModelPrefix + p.rawValue) } }
@@ -54,6 +73,9 @@ final class AppSettings {
         func bool(_ key: String, _ fallback: Bool) -> Bool {
             defaults.object(forKey: key) == nil ? fallback : defaults.bool(forKey: key)
         }
+        func double(_ key: String, _ fallback: Double) -> Double {
+            defaults.object(forKey: key) == nil ? fallback : defaults.double(forKey: key)
+        }
         primaryExchange = value(Key.primaryExchange, ExchangeID.binance)
         autoFallback = bool(Key.autoFallback, true)
         marketType = value(Key.marketType, MarketType.futures)
@@ -61,6 +83,7 @@ final class AppSettings {
         chartEngine = value(Key.chartEngine, ChartEngine.lightweight)
         showEMA = bool(Key.showEMA, true)
         showVolume = bool(Key.showVolume, true)
+        showSignalOverlay = bool(Key.showSignalOverlay, true)
         theme = value(Key.theme, AppTheme.dark)
         haptics = bool(Key.haptics, true)
         signalMode = value(Key.signalMode, SignalMode.quant)
@@ -69,6 +92,15 @@ final class AppSettings {
         } else {
             enabledExperts = Set(Expert.allCases)
         }
+        useAdaptiveWeights = bool(Key.useAdaptiveWeights, true)
+        var loadedWeights: [Expert: Double] = [:]
+        for expert in Expert.allCases {
+            loadedWeights[expert] = max(0.0, min(2.0, double(Key.manualWeightPrefix + expert.rawValue, 1.0)))
+        }
+        manualExpertWeights = loadedWeights
+        autoPaperTrade = bool(Key.autoPaperTrade, true)
+        paperStartingBalance = max(100.0, double(Key.paperStartingBalance, 10_000.0))
+        paperRiskPercent = max(0.25, min(5.0, double(Key.paperRiskPercent, 1.0)))
         aiProvider = value(Key.aiProvider, AIProvider.gemini)
         var models: [AIProvider: String] = [:]
         for p in AIProvider.allCases {
@@ -84,6 +116,20 @@ final class AppSettings {
 
     func setExpert(_ expert: Expert, enabled: Bool) {
         if enabled { enabledExperts.insert(expert) } else { enabledExperts.remove(expert) }
+    }
+
+    func manualWeight(for expert: Expert) -> Double {
+        manualExpertWeights[expert] ?? 1.0
+    }
+
+    func setManualWeight(_ value: Double, for expert: Expert) {
+        manualExpertWeights[expert] = max(0.0, min(2.0, value))
+    }
+
+    func resetManualWeights() {
+        var reset: [Expert: Double] = [:]
+        for expert in Expert.allCases { reset[expert] = 1.0 }
+        manualExpertWeights = reset
     }
 
     func model(for provider: AIProvider) -> String { aiModels[provider] ?? provider.defaultModel }
