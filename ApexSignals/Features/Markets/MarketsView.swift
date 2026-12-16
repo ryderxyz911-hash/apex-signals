@@ -78,9 +78,10 @@ struct MarketsView: View {
                         withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { showAdd = true } label: { Image(systemName: "plus") }
-                }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showAdd = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("Add coin to watchlist")
+                    }
             }
             .refreshable {
                 await store.refresh()
@@ -115,7 +116,7 @@ struct MarketsView: View {
     }
 }
 
-// MARK: - Pulse card
+// MARK: - Pulse card (Content Layer)
 
 struct MarketPulseCard: View {
     @Environment(WatchlistStore.self) private var store
@@ -130,10 +131,10 @@ struct MarketPulseCard: View {
 
     var body: some View {
         @Bindable var settings = settings
-        GlassCard(cornerRadius: 26, padding: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    HStack(spacing: 6) {
+        SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         LiveDot(isLive: store.isLive)
                         Text(store.isLive ? "Live" : "Connecting…")
                             .font(.caption.weight(.semibold))
@@ -146,7 +147,7 @@ struct MarketPulseCard: View {
                         ForEach(MarketType.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 170)
+                    .fixedSize()
                 }
 
                 if let btc = store.ticker("BTCUSDT") {
@@ -154,10 +155,10 @@ struct MarketPulseCard: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Bitcoin").font(.caption).foregroundStyle(.secondary)
                             Text("$" + Format.price(btc.lastPrice))
-                                .font(.system(size: 34, weight: .bold, design: .rounded))
+                                .font(.largeTitle.weight(.bold))
                                 .monospacedDigit()
                                 .contentTransition(.numericText(value: btc.lastPrice))
-                                .animation(.snappy, value: btc.lastPrice)
+                                .animation(.snappy(duration: 0.22), value: btc.lastPrice)
                         }
                         Spacer()
                         ChangePill(percent: btc.changePercent)
@@ -166,7 +167,7 @@ struct MarketPulseCard: View {
 
                 if !store.allTickers.isEmpty {
                     let b = breadth
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                         HStack {
                             Text("Market breadth · top 100").font(.caption).foregroundStyle(.secondary)
                             Spacer()
@@ -181,6 +182,7 @@ struct MarketPulseCard: View {
                             }
                         }
                         .frame(height: 6)
+                        .accessibilityHidden(true)
                     }
                 }
             }
@@ -188,7 +190,7 @@ struct MarketPulseCard: View {
     }
 }
 
-// MARK: - Row
+// MARK: - Row (Content Layer — solid OLED surface for 120fps scrolling)
 
 struct WatchRow: View {
     let symbol: String
@@ -197,35 +199,36 @@ struct WatchRow: View {
     let signal: CouncilSignal?
 
     var body: some View {
-        HStack(spacing: 12) {
-            CoinAvatar(base: Symbol.base(of: symbol))
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(Symbol.base(of: symbol)).font(.headline)
-                    if let signal {
-                        SignalBadgePill(signal: signal, compact: true)
+        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.md) {
+                CoinAvatar(base: Symbol.base(of: symbol))
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        Text(Symbol.base(of: symbol)).font(.headline)
+                        if let signal {
+                            SignalBadgePill(signal: signal, compact: true)
+                        }
                     }
+                    Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
-                    .font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: Theme.Spacing.xs)
+                if let sparkline, sparkline.count > 1 {
+                    Sparkline(values: sparkline, positive: (ticker?.changePercent ?? 0) >= 0)
+                        .frame(width: 64, height: 32)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
+                    Text(ticker.map { Format.price($0.lastPrice) } ?? "—")
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: ticker?.lastPrice ?? 0))
+                        .animation(.snappy(duration: 0.22), value: ticker?.lastPrice)
+                    if let t = ticker { ChangePill(percent: t.changePercent, compact: true) }
+                }
             }
-            Spacer(minLength: 6)
-            if let sparkline, sparkline.count > 1 {
-                Sparkline(values: sparkline, positive: (ticker?.changePercent ?? 0) >= 0)
-                    .frame(width: 64, height: 30)
-            }
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(ticker.map { Format.price($0.lastPrice) } ?? "—")
-                    .font(.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .contentTransition(.numericText(value: ticker?.lastPrice ?? 0))
-                    .animation(.snappy, value: ticker?.lastPrice)
-                if let t = ticker { ChangePill(percent: t.changePercent, compact: true) }
-            }
-            .frame(minWidth: 86, alignment: .trailing)
         }
-        .padding(12)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
     }
 }
 

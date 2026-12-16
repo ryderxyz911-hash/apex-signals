@@ -31,11 +31,13 @@ struct ScannerView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 12) {
-                    GlassCard(cornerRadius: 22, tint: Theme.violet, padding: 14) {
-                        HStack(alignment: .top, spacing: 12) {
-                            Image(systemName: "scope").font(.title2).foregroundStyle(Theme.violet)
-                            VStack(alignment: .leading, spacing: 4) {
+                VStack(spacing: Theme.Spacing.md) {
+                    SurfaceCard(cornerRadius: Theme.Radius.xl, tint: Theme.violet, padding: Theme.Spacing.md) {
+                        HStack(alignment: .top, spacing: Theme.Spacing.md) {
+                            Image(systemName: "scope")
+                                .font(.title2).foregroundStyle(Theme.violet)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                                 HStack {
                                     Text("Setup scanner").font(.headline)
                                     PhaseBadge(phase: 3)
@@ -55,11 +57,11 @@ struct ScannerView: View {
                         if let error = store.errorMessage {
                             ErrorBanner(message: error) { Task { await store.reload() } }
                         } else {
-                            ProgressView().padding(.top, 40)
+                            ProgressView().padding(.top, Theme.Spacing.xxl)
                         }
                     }
 
-                    LazyVStack(spacing: 8) {
+                    LazyVStack(spacing: Theme.Spacing.sm) {
                         ForEach(Array(rows.enumerated()), id: \.element.symbol) { index, t in
                             NavigationLink(value: ChartRoute(symbol: t.symbol)) {
                                 ScannerRow(rank: index + 1, ticker: t, range: rangePercent(t), ranking: ranking)
@@ -68,8 +70,8 @@ struct ScannerView: View {
                         }
                     }
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 20)
+                .padding(.horizontal, Theme.Spacing.lg)
+                .padding(.bottom, Theme.Spacing.xl)
             }
             .background(AppBackground())
             .navigationTitle("Scanner")
@@ -96,24 +98,25 @@ struct ScannerRow: View {
     let ranking: ScannerView.Ranking
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text("\(rank)")
-                .font(.caption.weight(.bold)).monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 22)
-            CoinAvatar(base: ticker.baseAsset, size: 34)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ticker.baseAsset).font(.subheadline.weight(.semibold))
-                Text(ranking == .volatility ? String(format: "Range %.1f%%", range) : "Vol $" + Format.compact(ticker.quoteVolume))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 3) {
-                Text(Format.price(ticker.lastPrice)).font(.subheadline.weight(.semibold)).monospacedDigit()
-                ChangePill(percent: ticker.changePercent, compact: true)
+        SurfaceCard(cornerRadius: Theme.Radius.lg, padding: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.md) {
+                Text("\(rank)")
+                    .font(.caption.weight(.bold)).monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24)
+                CoinAvatar(base: ticker.baseAsset, size: 36)
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    Text(ticker.baseAsset).font(.subheadline.weight(.semibold))
+                    Text(ranking == .volatility ? String(format: "Range %.1f%%", range) : "Vol $" + Format.compact(ticker.quoteVolume))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
+                    Text(Format.price(ticker.lastPrice)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    ChangePill(percent: ticker.changePercent, compact: true)
+                }
             }
         }
-        .padding(10)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
     }
 }

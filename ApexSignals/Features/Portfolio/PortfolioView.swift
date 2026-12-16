@@ -24,14 +24,14 @@ struct PortfolioView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                LazyVStack(spacing: Theme.Spacing.md) {
                     accountHeroCard
                     kpiGrid
                     if stats.equityCurve.count > 1 {
                         equityCurveCard
                     }
 
-                    Picker("View", selection: $activeTab) {
+                    Picker("Portfolio section", selection: $activeTab) {
                         ForEach(SectionTab.allCases) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -47,8 +47,8 @@ struct PortfolioView: View {
 
                     roadmapFooter
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.horizontal, Theme.Spacing.lg)
+                .padding(.bottom, Theme.Spacing.xxl)
             }
             .background(AppBackground())
             .navigationTitle("Portfolio")
@@ -58,11 +58,12 @@ struct PortfolioView: View {
                         Button(role: .destructive) {
                             showResetConfirm = true
                         } label: {
-                            Label("Reset paper account", systemImage: "arrow.counterclockwise")
+                            Label("Reset Paper Account", systemImage: "arrow.counterclockwise")
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
+                    .accessibilityLabel("Paper account options")
                 }
             }
             .confirmationDialog("Reset paper account?", isPresented: $showResetConfirm, titleVisibility: .visible) {
@@ -79,37 +80,38 @@ struct PortfolioView: View {
         }
     }
 
-    // MARK: - Hero Balance Card
+    // MARK: - Hero Balance Card (Content Layer)
 
     private var accountHeroCard: some View {
         let pnlColor = Theme.change(stats.totalPnL)
-        return GlassCard(cornerRadius: 26, tint: stats.totalPnL == 0 ? nil : pnlColor, padding: 18) {
-            VStack(alignment: .leading, spacing: 10) {
+        return SurfaceCard(cornerRadius: Theme.Radius.card, tint: stats.totalPnL == 0 ? nil : pnlColor, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 HStack {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         Text("Paper account").font(.headline)
                         Text(settings.autoPaperTrade ? "AUTO" : "MANUAL")
                             .font(.caption2.weight(.heavy))
                             .foregroundStyle(settings.autoPaperTrade ? Theme.up : Theme.amber)
-                            .padding(.horizontal, 7).padding(.vertical, 2)
-                            .background((settings.autoPaperTrade ? Theme.up : Theme.amber).opacity(0.18), in: .capsule)
+                            .padding(.horizontal, Theme.Spacing.sm)
+                            .padding(.vertical, Theme.Spacing.xs)
+                            .background((settings.autoPaperTrade ? Theme.up : Theme.amber).opacity(0.16), in: .capsule)
                     }
                     Spacer()
                     Text("\(stats.openCount) open · \(stats.closedCount) closed")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 }
 
                 HStack(alignment: .firstTextBaseline) {
                     Text("$" + Format.price(stats.equity))
-                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .font(.largeTitle.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: stats.equity))
-                        .animation(.snappy, value: stats.equity)
+                        .animation(.snappy(duration: 0.24), value: stats.equity)
                     Spacer()
                     ChangePill(percent: stats.totalPnLPercent)
                 }
 
-                HStack(spacing: 16) {
+                HStack(spacing: Theme.Spacing.lg) {
                     subStat("Net P&L", (stats.totalPnL >= 0 ? "+$" : "-$") + Format.price(abs(stats.totalPnL)), pnlColor)
                     subStat("Realized", "$" + Format.price(stats.realizedBalance), .primary)
                     subStat("Risk / Trade", String(format: "%.1f%%", settings.paperRiskPercent), Theme.cyan)
@@ -119,16 +121,18 @@ struct PortfolioView: View {
     }
 
     private func subStat(_ title: String, _ value: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
             Text(value).font(.caption.weight(.bold)).foregroundStyle(color).monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - KPI Grid
+    // MARK: - KPI Grid (Content Layer)
 
     private var kpiGrid: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: Theme.Spacing.md), GridItem(.flexible(), spacing: Theme.Spacing.md)],
+                  spacing: Theme.Spacing.md) {
             statTile(
                 "Win rate",
                 stats.winRatePercent.map { String(format: "%.1f%%", $0) } ?? "—",
@@ -161,18 +165,18 @@ struct PortfolioView: View {
     }
 
     private func statTile(_ title: String, _ value: String, subtitle: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Image(systemName: icon).foregroundStyle(color)
-                Spacer()
-                Text(title).font(.caption2).foregroundStyle(.secondary)
+        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.md) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                HStack {
+                    Image(systemName: icon).foregroundStyle(color).accessibilityHidden(true)
+                    Spacer()
+                    Text(title).font(.caption2).foregroundStyle(.secondary)
+                }
+                Text(value).font(.title3.weight(.bold)).monospacedDigit()
+                Text(subtitle).font(.caption2).foregroundStyle(.tertiary)
             }
-            Text(value).font(.title3.weight(.bold)).monospacedDigit()
-            Text(subtitle).font(.caption2).foregroundStyle(.tertiary)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - Equity Curve
@@ -183,8 +187,8 @@ struct PortfolioView: View {
         let hi = (curve.map(\.equity).max() ?? stats.startingBalance) * 1.002
         let color = stats.equity >= stats.startingBalance ? Theme.up : Theme.down
 
-        return GlassCard(cornerRadius: 24, padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
+        return SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                 SectionHeader(title: "Equity curve", icon: "waveform.path.ecg", trailing: "\(curve.count - 1) pts")
                 Chart {
                     RuleMark(y: .value("Start", stats.startingBalance))
@@ -194,7 +198,7 @@ struct PortfolioView: View {
                         AreaMark(x: .value("Trade", pt.id),
                                  yStart: .value("Base", lo),
                                  yEnd: .value("Equity", pt.equity))
-                            .foregroundStyle(LinearGradient(colors: [color.opacity(0.32), color.opacity(0.0)],
+                            .foregroundStyle(LinearGradient(colors: [color.opacity(0.30), color.opacity(0.0)],
                                                             startPoint: .top, endPoint: .bottom))
                             .interpolationMethod(.catmullRom)
                         LineMark(x: .value("Trade", pt.id), y: .value("Equity", pt.equity))
@@ -210,12 +214,13 @@ struct PortfolioView: View {
                         AxisGridLine().foregroundStyle(Color.secondary.opacity(0.12))
                         AxisValueLabel {
                             if let v = value.as(Double.self) {
-                                Text("$" + Format.compact(v)).font(.system(size: 9)).monospacedDigit()
+                                Text("$" + Format.compact(v)).font(.caption2).monospacedDigit()
                             }
                         }
                     }
                 }
                 .frame(height: 120)
+                .accessibilityLabel("Paper account equity curve")
             }
         }
     }
@@ -225,8 +230,8 @@ struct PortfolioView: View {
     @ViewBuilder
     private var positionsSection: some View {
         if portfolio.openPositions.isEmpty && portfolio.closedPositions.isEmpty {
-            GlassCard(cornerRadius: 22, padding: 18) {
-                VStack(alignment: .leading, spacing: 8) {
+            SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                     Label("Waiting for your first paper trade", systemImage: "tray")
                         .font(.subheadline.weight(.semibold))
                     Text("Open any chart or tap the Council tab. Qualifying Quant Council signals automatically open a paper position and track TP1–TP3 or SL live.")
@@ -236,7 +241,7 @@ struct PortfolioView: View {
         } else {
             if !portfolio.openPositions.isEmpty {
                 SectionHeader(title: "Open positions", icon: "flame.fill", trailing: "\(portfolio.openPositions.count)")
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, Theme.Spacing.xs)
                 ForEach(portfolio.openPositions) { pos in
                     PaperPositionCard(position: pos) {
                         portfolio.closePosition(id: pos.id)
@@ -246,8 +251,8 @@ struct PortfolioView: View {
 
             if !portfolio.closedPositions.isEmpty {
                 SectionHeader(title: "Closed history", icon: "checkmark.seal.fill", trailing: "\(portfolio.closedPositions.count)")
-                    .padding(.horizontal, 4)
-                    .padding(.top, 4)
+                    .padding(.horizontal, Theme.Spacing.xs)
+                    .padding(.top, Theme.Spacing.xs)
                 ForEach(portfolio.closedPositions.prefix(30)) { pos in
                     PaperPositionCard(position: pos, onClose: nil)
                 }
@@ -255,35 +260,40 @@ struct PortfolioView: View {
         }
     }
 
-    // MARK: - Per-Expert Leaderboard Tab
+    // MARK: - Per-Expert Leaderboard Tab (Control-Layer Filter Capsules + Content Rows)
 
     private var leaderboardSection: some View {
         let entries = portfolio.leaderboard(symbol: filterSymbol, timeframe: filterTimeframe)
-        return VStack(spacing: 10) {
-            // Coin & Timeframe filter bar
-            HStack(spacing: 8) {
-                Menu {
-                    Button("All Coins") { filterSymbol = nil }
-                    ForEach(portfolio.trackedSymbols, id: \.self) { sym in
-                        Button(Symbol.base(of: sym)) { filterSymbol = sym }
-                    }
-                } label: {
-                    Label(filterSymbol.map { Symbol.base(of: $0) } ?? "All Coins", systemImage: "bitcoinsign.circle")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                }
+        return VStack(spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.sm) {
+                GlassEffectContainer(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        Menu {
+                            Button("All Coins") { filterSymbol = nil }
+                            ForEach(portfolio.trackedSymbols, id: \.self) { sym in
+                                Button(Symbol.base(of: sym)) { filterSymbol = sym }
+                            }
+                        } label: {
+                            Label(filterSymbol.map { Symbol.base(of: $0) } ?? "All Coins", systemImage: "bitcoinsign.circle")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, Theme.Spacing.md)
+                                .frame(minHeight: 36)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                        }
 
-                Menu {
-                    Button("All Timeframes") { filterTimeframe = nil }
-                    ForEach(portfolio.trackedTimeframes) { tf in
-                        Button(tf.label) { filterTimeframe = tf }
+                        Menu {
+                            Button("All Timeframes") { filterTimeframe = nil }
+                            ForEach(portfolio.trackedTimeframes) { tf in
+                                Button(tf.label) { filterTimeframe = tf }
+                            }
+                        } label: {
+                            Label(filterTimeframe?.label ?? "All TFs", systemImage: "clock")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, Theme.Spacing.md)
+                                .frame(minHeight: 36)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                        }
                     }
-                } label: {
-                    Label(filterTimeframe?.label ?? "All TFs", systemImage: "clock")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
 
                 Spacer()
@@ -301,35 +311,36 @@ struct PortfolioView: View {
     @ViewBuilder
     private var signalsSection: some View {
         if portfolio.signalHistory.isEmpty {
-            GlassCard(cornerRadius: 22, padding: 18) {
+            SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
                 Text("No signals logged yet. Open any coin chart or the Expert Council tab to evaluate pairs.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else {
             ForEach(portfolio.signalHistory.prefix(40)) { sig in
                 NavigationLink(value: ChartRoute(symbol: sig.symbol)) {
-                    HStack(spacing: 12) {
-                        CoinAvatar(base: Symbol.base(of: sig.symbol), size: 34)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(Symbol.base(of: sig.symbol)).font(.subheadline.weight(.bold))
-                                Text(sig.timeframe.label)
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 5).padding(.vertical, 2)
-                                    .background(Color.primary.opacity(0.08), in: .capsule)
-                                Text(sig.market.shortLabel).font(.caption2).foregroundStyle(.secondary)
+                    SurfaceCard(cornerRadius: Theme.Radius.lg, padding: Theme.Spacing.md) {
+                        HStack(spacing: Theme.Spacing.md) {
+                            CoinAvatar(base: Symbol.base(of: sig.symbol), size: 36)
+                            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                                HStack(spacing: Theme.Spacing.sm) {
+                                    Text(Symbol.base(of: sig.symbol)).font(.subheadline.weight(.bold))
+                                    Text(sig.timeframe.label)
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, Theme.Spacing.sm)
+                                        .padding(.vertical, 2)
+                                        .background(Theme.surfaceElevated, in: .capsule)
+                                    Text(sig.market.shortLabel).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Text(sig.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
-                            Text(sig.summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 4)
-                        VStack(alignment: .trailing, spacing: 4) {
-                            SignalBadgePill(signal: sig, compact: true)
-                            Text(sig.timestamp, style: .relative)
-                                .font(.caption2).foregroundStyle(.tertiary)
+                            Spacer(minLength: Theme.Spacing.xs)
+                            VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
+                                SignalBadgePill(signal: sig, compact: true)
+                                Text(sig.timestamp, style: .relative)
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                     }
-                    .padding(12)
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 18))
                 }
                 .buttonStyle(.plain)
             }
@@ -339,34 +350,35 @@ struct PortfolioView: View {
     // MARK: - Upcoming Phases Footer
 
     private var roadmapFooter: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Theme.Spacing.sm) {
             roadmapCard("Backtester", "Replay the council over months of history before trusting a setup.", "clock.arrow.circlepath", 3)
             roadmapCard("Trade journal & discipline guard", "Mood/thesis logging, weekly AI review, daily loss limit & tilt lock.", "lock.shield.fill", 4)
         }
-        .padding(.top, 6)
+        .padding(.top, Theme.Spacing.sm)
     }
 
     private func roadmapCard(_ title: String, _ text: String, _ icon: String, _ phase: Int) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon)
-                .font(.title3).foregroundStyle(Theme.violet)
-                .frame(width: 36, height: 36)
-                .glassEffect(.regular.tint(Theme.violet.opacity(0.28)), in: .circle)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack {
-                    Text(title).font(.subheadline.weight(.semibold))
-                    Spacer()
-                    PhaseBadge(phase: phase)
+        SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.md) {
+            HStack(alignment: .top, spacing: Theme.Spacing.md) {
+                Image(systemName: icon)
+                    .font(.headline).foregroundStyle(Theme.violet)
+                    .frame(width: 36, height: 36)
+                    .background(Theme.violet.opacity(0.14), in: .circle)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    HStack {
+                        Text(title).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        PhaseBadge(phase: phase)
+                    }
+                    Text(text).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(text).font(.caption).foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 }
 
-// MARK: - Paper Position Card
+// MARK: - Paper Position Card (Content Layer + Control Button)
 
 struct PaperPositionCard: View {
     let position: PaperPosition
@@ -375,17 +387,18 @@ struct PaperPositionCard: View {
     private var pnlColor: Color { Theme.change(position.totalPnL) }
 
     var body: some View {
-        GlassCard(cornerRadius: 22, tint: position.isOpen ? position.side.color : nil, padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
+        SurfaceCard(cornerRadius: Theme.Radius.xl, tint: position.isOpen ? position.side.color : nil, padding: Theme.Spacing.md) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(spacing: Theme.Spacing.md) {
                     CoinAvatar(base: Symbol.base(of: position.symbol), size: 36)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        HStack(spacing: Theme.Spacing.sm) {
                             Text(Symbol.base(of: position.symbol)).font(.subheadline.weight(.bold))
                             Text(position.side.label)
                                 .font(.caption2.weight(.heavy))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .foregroundStyle(position.side == .long ? .black : .white)
+                                .padding(.horizontal, Theme.Spacing.sm)
+                                .padding(.vertical, 2)
                                 .background(position.side.color, in: .capsule)
                             Text(position.timeframe.label)
                                 .font(.caption2.weight(.semibold))
@@ -395,7 +408,7 @@ struct PaperPositionCard: View {
                             .font(.caption2).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
                         Text((position.totalPnL >= 0 ? "+$" : "-$") + Format.price(abs(position.totalPnL)))
                             .font(.subheadline.weight(.bold)).monospacedDigit()
                             .foregroundStyle(pnlColor)
@@ -405,8 +418,7 @@ struct PaperPositionCard: View {
                     }
                 }
 
-                // Target progress pills
-                HStack(spacing: 6) {
+                HStack(spacing: Theme.Spacing.xs) {
                     levelPill("Entry", position.entryPrice, Theme.cyan, hit: false)
                     levelPill(position.tp1Hit ? "Trail SL" : "SL", position.activeStopLoss, Theme.down, hit: position.status == .stoppedOut)
                     levelPill("TP1", position.tp1, Theme.up, hit: position.tp1Hit)
@@ -419,9 +431,9 @@ struct PaperPositionCard: View {
                         Text("Last \(Format.price(position.lastPrice)) · Rem \(Int((position.remainingFraction * 100).rounded()))%")
                             .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
                         Spacer()
-                        Button("Close", role: .destructive, action: onClose)
+                        Button("Close Position", role: .destructive, action: onClose)
                             .buttonStyle(.glass)
-                            .controlSize(.mini)
+                            .controlSize(.small)
                     }
                 }
             }
@@ -429,25 +441,27 @@ struct PaperPositionCard: View {
     }
 
     private func levelPill(_ label: String, _ price: Double, _ color: Color, hit: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 2) {
-                if hit { Image(systemName: "checkmark").font(.system(size: 7, weight: .black)) }
-                Text(label).font(.system(size: 9, weight: .bold))
+                if hit { Image(systemName: "checkmark").font(.caption2.weight(.black)) }
+                Text(label).font(.caption2.weight(.bold))
             }
             .foregroundStyle(hit ? .black : color)
             Text(Format.price(price))
-                .font(.system(size: 9.5, weight: .semibold)).monospacedDigit()
+                .font(.caption2.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(hit ? .black : .primary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.65)
+                .minimumScaleFactor(0.7)
         }
-        .padding(.horizontal, 6).padding(.vertical, 4)
+        .padding(.horizontal, Theme.Spacing.xs)
+        .padding(.vertical, Theme.Spacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hit ? color : color.opacity(0.12), in: .rect(cornerRadius: 8))
+        .background(hit ? color : color.opacity(0.12), in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Expert Leaderboard Row
+// MARK: - Expert Leaderboard Row (Content Layer)
 
 struct LeaderboardRow: View {
     let rank: Int
@@ -455,55 +469,65 @@ struct LeaderboardRow: View {
     let adaptiveEnabled: Bool
 
     var body: some View {
-        HStack(spacing: 12) {
-            Text("#\(rank)")
-                .font(.caption.weight(.heavy)).monospacedDigit()
-                .foregroundStyle(rank == 1 && entry.sampleCount > 0 ? Theme.amber : .secondary)
-                .frame(width: 24)
+        SurfaceCard(cornerRadius: Theme.Radius.lg, padding: Theme.Spacing.md) {
+            HStack(spacing: Theme.Spacing.md) {
+                Text("#\(rank)")
+                    .font(.caption.weight(.heavy)).monospacedDigit()
+                    .foregroundStyle(rank == 1 && entry.sampleCount > 0 ? Theme.amber : .secondary)
+                    .frame(width: 24)
 
-            Image(systemName: entry.expert.icon)
-                .font(.subheadline)
-                .foregroundStyle(entry.expert.aiOnly ? Theme.violet : Theme.accent)
-                .frame(width: 34, height: 34)
-                .glassEffect(.regular.tint((entry.expert.aiOnly ? Theme.violet : Theme.accent).opacity(0.25)), in: .circle)
+                Image(systemName: entry.expert.icon)
+                    .font(.subheadline)
+                    .foregroundStyle(entry.expert.aiOnly ? Theme.violet : Theme.accent)
+                    .frame(width: 36, height: 36)
+                    .background((entry.expert.aiOnly ? Theme.violet : Theme.accent).opacity(0.14), in: .circle)
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(entry.expert.name).font(.subheadline.weight(.semibold))
-                    if entry.expert.aiOnly {
-                        Text("AI").font(.caption2.weight(.heavy)).foregroundStyle(Theme.violet)
-                    }
-                }
-                HStack(spacing: 8) {
-                    if entry.sampleCount > 0 {
-                        Text("\(entry.wins)W–\(entry.losses)L")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
-                        if let avgR = entry.averageR {
-                            Text(String(format: "Avg %+.2fR", avgR))
-                                .font(.caption2).foregroundStyle(avgR >= 0 ? Theme.up : Theme.down).monospacedDigit()
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    HStack(spacing: Theme.Spacing.sm) {
+                        Text(entry.expert.name).font(.subheadline.weight(.semibold))
+                        if entry.expert.aiOnly {
+                            Text("AI").font(.caption2.weight(.heavy)).foregroundStyle(Theme.violet)
                         }
-                    } else {
-                        Text("No resolved signals yet").font(.caption2).foregroundStyle(.tertiary)
+                    }
+                    HStack(spacing: Theme.Spacing.sm) {
+                        if entry.sampleCount > 0 {
+                            Text("\(entry.wins)W–\(entry.losses)L")
+                                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
+                            if let avgR = entry.averageR {
+                                Text(String(format: "Avg %+.2fR", avgR))
+                                    .font(.caption2).foregroundStyle(avgR >= 0 ? Theme.up : Theme.down).monospacedDigit()
+                            }
+                        } else {
+                            Text("No resolved signals yet").font(.caption2).foregroundStyle(.tertiary)
+                        }
                     }
                 }
-            }
 
-            Spacer()
+                Spacer()
 
-            VStack(alignment: .trailing, spacing: 3) {
-                if let wr = entry.winRate {
-                    Text(String(format: "%.0f%%", wr * 100))
-                        .font(.subheadline.weight(.heavy)).monospacedDigit()
-                        .foregroundStyle(wr >= 0.55 ? Theme.up : wr <= 0.42 ? Theme.down : .primary)
-                } else {
-                    Text("—").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
+                    if let wr = entry.winRate {
+                        Text(String(format: "%.0f%%", wr * 100))
+                            .font(.subheadline.weight(.heavy)).monospacedDigit()
+                            .foregroundStyle(wr >= 0.55 ? Theme.up : wr <= 0.42 ? Theme.down : .primary)
+                    } else {
+                        Text("—").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                    }
+                    Text(String(format: "%@ %.2fx", adaptiveEnabled ? "Eff" : "Man", entry.effectiveWeight))
+                        .font(.caption2.weight(.semibold)).monospacedDigit()
+                        .foregroundStyle(Theme.cyan)
                 }
-                Text(String(format: "%@ %.2fx", adaptiveEnabled ? "Eff" : "Man", entry.effectiveWeight))
-                    .font(.caption2.weight(.semibold)).monospacedDigit()
-                    .foregroundStyle(Theme.cyan)
             }
         }
-        .padding(12)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .accessibilityElement(children: .combine)
     }
+}
+
+#Preview {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview-portfolio")!)
+    let portfolio = PortfolioStore(settings: settings)
+    PortfolioView()
+        .environment(settings)
+        .environment(portfolio)
 }

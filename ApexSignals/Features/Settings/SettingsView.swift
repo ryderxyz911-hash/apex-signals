@@ -243,8 +243,12 @@ struct AIProvidersView: View {
                                 Keychain.delete(provider.keychainAccount)
                                 keys[provider] = ""
                                 saved = nil
-                            } label: { Image(systemName: "trash") }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
                             .buttonStyle(.borderless)
+                            .accessibilityLabel("Delete \(provider.title) API key")
                         }
                     }
                 } header: {
@@ -264,8 +268,8 @@ struct AIProvidersView: View {
 struct DisclaimerView: View {
     var body: some View {
         ScrollView {
-            GlassCard {
-                VStack(alignment: .leading, spacing: 12) {
+            SurfaceCard {
+                VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                     Label("Not financial advice", systemImage: "exclamationmark.shield.fill")
                         .font(.headline).foregroundStyle(Theme.amber)
                     Text("Apex Signals is a decision-support tool. No indicator, expert system, or AI can predict markets reliably. Signals can and will be wrong.")
@@ -274,7 +278,7 @@ struct DisclaimerView: View {
                 }
                 .font(.subheadline)
             }
-            .padding()
+            .padding(Theme.Spacing.lg)
         }
         .background(AppBackground())
         .navigationTitle("Disclaimer")

@@ -39,9 +39,13 @@ struct SignalBadgePill: View {
     var compact: Bool = true
 
     var body: some View {
-        HStack(spacing: 4) {
+        let fg: Color = {
+            if signal.isVetoed || signal.side == .neutral { return signal.accentColor }
+            return signal.side == .long ? .black : .white
+        }()
+        HStack(spacing: Theme.Spacing.xs) {
             Image(systemName: signal.isVetoed ? "hand.raised.fill" : signal.side.icon)
-                .font(.system(size: compact ? 9 : 11, weight: .bold))
+                .font(.caption2.weight(.bold))
             Text(signal.badgeText)
                 .font(compact ? .caption2.weight(.heavy) : .caption.weight(.heavy))
             if !signal.isVetoed && signal.side != .neutral {
@@ -50,9 +54,9 @@ struct SignalBadgePill: View {
                     .monospacedDigit()
             }
         }
-        .foregroundStyle(signal.isVetoed || signal.side == .neutral ? signal.accentColor : Color.black)
-        .padding(.horizontal, compact ? 7 : 10)
-        .padding(.vertical, compact ? 3 : 5)
+        .foregroundStyle(fg)
+        .padding(.horizontal, compact ? Theme.Spacing.sm : Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.xs)
         .background(
             signal.isVetoed || signal.side == .neutral
                 ? AnyShapeStyle(signal.accentColor.opacity(0.18))
@@ -62,7 +66,7 @@ struct SignalBadgePill: View {
     }
 }
 
-// MARK: - Animated Confidence Gauge Card
+// MARK: - Animated Confidence Gauge Card (Content Layer + Control Button)
 
 struct ConfidenceGaugeCard: View {
     let signal: CouncilSignal
@@ -70,15 +74,18 @@ struct ConfidenceGaugeCard: View {
     var onPaperTrade: (() -> Void)? = nil
     var hasOpenPaperTrade: Bool = false
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var scoreFraction: Double {
-        // Map -100...100 -> 0...1
         max(0, min(1, (signal.rawScore + 100) / 200))
     }
 
     var body: some View {
-        GlassCard(cornerRadius: 26, tint: signal.side == .neutral && !signal.isVetoed ? nil : signal.accentColor, padding: 16) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 16) {
+        SurfaceCard(cornerRadius: Theme.Radius.card,
+                    tint: signal.side == .neutral && !signal.isVetoed ? nil : signal.accentColor,
+                    padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                HStack(spacing: Theme.Spacing.lg) {
                     ZStack {
                         Circle()
                             .trim(from: 0.15, to: 0.85)
@@ -94,22 +101,25 @@ struct ConfidenceGaugeCard: View {
                                 style: StrokeStyle(lineWidth: 10, lineCap: .round)
                             )
                             .rotationEffect(.degrees(90))
-                            .animation(.spring(duration: 0.65, bounce: 0.2), value: signal.rawScore)
+                            .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.15), value: signal.rawScore)
 
-                        VStack(spacing: 1) {
+                        VStack(spacing: 2) {
                             Text(String(format: "%+.0f", signal.rawScore))
                                 .font(.title2.weight(.heavy).monospacedDigit())
                                 .foregroundStyle(signal.accentColor)
                                 .contentTransition(.numericText(value: signal.rawScore))
                             Text("\(Int(signal.confidence.rounded()))% CONF")
-                                .font(.system(size: 9, weight: .bold))
+                                .font(.caption2.weight(.bold))
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .frame(width: 96, height: 96)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Consensus score \(Int(signal.rawScore.rounded())), \(Int(signal.confidence.rounded())) percent confidence")
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                        HStack(spacing: Theme.Spacing.sm) {
                             SignalBadgePill(signal: signal, compact: false)
                             if isEvaluating {
                                 ProgressView().controlSize(.mini)
@@ -117,15 +127,16 @@ struct ConfidenceGaugeCard: View {
                             Spacer(minLength: 0)
                             Text(signal.timeframe.label)
                                 .font(.caption2.weight(.heavy))
-                                .padding(.horizontal, 7).padding(.vertical, 3)
-                                .background(Color.primary.opacity(0.1), in: .capsule)
+                                .padding(.horizontal, Theme.Spacing.sm)
+                                .padding(.vertical, Theme.Spacing.xs)
+                                .background(Theme.surfaceElevated, in: .capsule)
                         }
                         Text(signal.summary)
                             .font(.subheadline.weight(.semibold))
                             .fixedSize(horizontal: false, vertical: true)
                         if !signal.htfConfirmations.isEmpty {
-                            HStack(spacing: 6) {
-                                Text("MTF:")
+                            HStack(spacing: Theme.Spacing.sm) {
+                                Text("MTF")
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(.secondary)
                                 ForEach(signal.htfConfirmations) { htf in
@@ -137,40 +148,37 @@ struct ConfidenceGaugeCard: View {
                 }
 
                 if signal.isVetoed && !signal.vetoReasons.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                         Label("Risk Manager Veto (\(signal.proposedSide.label) blocked)", systemImage: "shield.slash.fill")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(Theme.amber)
                         ForEach(signal.vetoReasons, id: \.self) { reason in
-                            HStack(alignment: .top, spacing: 6) {
+                            HStack(alignment: .top, spacing: Theme.Spacing.sm) {
                                 Text("•").foregroundStyle(Theme.amber)
                                 Text(reason).font(.caption).foregroundStyle(.primary)
                             }
                         }
                     }
-                    .padding(10)
+                    .padding(Theme.Spacing.md)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Theme.amber.opacity(0.14), in: .rect(cornerRadius: 14))
+                    .background(Theme.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
                 }
 
                 if let plan = signal.tradePlan {
                     TradePlanGrid(plan: plan, isVetoed: signal.isVetoed)
                     if signal.isActionable {
-                        HStack {
-                            if hasOpenPaperTrade {
-                                Label("Paper position active", systemImage: "checkmark.circle.fill")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Theme.up)
-                            } else if let onPaperTrade, !(signal.market == .spot && signal.side == .short) {
-                                Button(action: onPaperTrade) {
-                                    Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
-                                        .font(.caption.weight(.bold))
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.glassProminent)
-                                .tint(signal.side.color)
-                                .controlSize(.small)
+                        if hasOpenPaperTrade {
+                            Label("Paper position active", systemImage: "checkmark.circle.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.up)
+                        } else if let onPaperTrade, !(signal.market == .spot && signal.side == .short) {
+                            Button(action: onPaperTrade) {
+                                Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .frame(maxWidth: .infinity, minHeight: 36)
                             }
+                            .buttonStyle(.glassProminent)
+                            .tint(signal.side.color)
                         }
                     }
                 }
@@ -183,15 +191,18 @@ struct HTFChip: View {
     let alignment: HTFAlignment
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Theme.Spacing.xs) {
             Text(alignment.timeframe.label)
             Image(systemName: alignment.bias.icon)
-                .font(.system(size: 8, weight: .bold))
+                .font(.caption2.weight(.bold))
         }
         .font(.caption2.weight(.bold))
         .foregroundStyle(alignment.bias.color)
-        .padding(.horizontal, 7).padding(.vertical, 3)
+        .padding(.horizontal, Theme.Spacing.sm)
+        .padding(.vertical, Theme.Spacing.xs)
         .background(alignment.bias.color.opacity(0.15), in: .capsule)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(alignment.timeframe.label) timeframe \(alignment.bias.label)")
     }
 }
 
@@ -200,13 +211,13 @@ struct TradePlanGrid: View {
     var isVetoed: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack(spacing: Theme.Spacing.sm) {
                 levelTile("Entry", Format.price(plan.entry), Theme.cyan, subtitle: nil)
                 levelTile("Stop Loss", Format.price(plan.stopLoss), Theme.down,
                           subtitle: String(format: "-%.2f%%", plan.riskDistancePercent))
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.Spacing.sm) {
                 levelTile("TP1", Format.price(plan.tp1), Theme.up, subtitle: String(format: "%.1fR", plan.riskRewardTP1))
                 levelTile("TP2", Format.price(plan.tp2), Theme.up, subtitle: String(format: "%.1fR", plan.riskRewardTP2))
                 levelTile("TP3", Format.price(plan.tp3), Theme.up, subtitle: String(format: "%.1fR", plan.riskRewardTP3))
@@ -219,8 +230,8 @@ struct TradePlanGrid: View {
     }
 
     private func levelTile(_ title: String, _ value: String, _ color: Color, subtitle: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            HStack(spacing: Theme.Spacing.xs) {
                 Text(title).font(.caption2.weight(.bold)).foregroundStyle(color)
                 if let subtitle {
                     Text(subtitle).font(.caption2).foregroundStyle(.secondary).monospacedDigit()
@@ -232,13 +243,15 @@ struct TradePlanGrid: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .padding(.horizontal, 9).padding(.vertical, 7)
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(color.opacity(0.10), in: .rect(cornerRadius: 12))
+        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Live Derivatives & Sentiment Strip
+// MARK: - Live Derivatives & Sentiment Strip (Content Layer)
 
 struct MarketContextStrip: View {
     let context: MarketContext
@@ -246,7 +259,7 @@ struct MarketContextStrip: View {
     var body: some View {
         if context.orderBook != nil || context.hasAnyDerivativesData {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: Theme.Spacing.sm) {
                     if let fng = context.fearGreed {
                         chip(title: "Fear & Greed",
                              value: "\(fng.value) · \(fng.classification)",
@@ -278,23 +291,25 @@ struct MarketContextStrip: View {
                              color: liq.netImbalance < -0.2 ? Theme.up : liq.netImbalance > 0.2 ? Theme.down : Theme.amber)
                     }
                 }
-                .padding(.horizontal, 2)
             }
             .scrollClipDisabled()
         }
     }
 
     private func chip(title: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             Text(title).font(.caption2).foregroundStyle(.secondary)
             Text(value).font(.caption.weight(.semibold)).foregroundStyle(color).monospacedDigit()
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .glassEffect(.regular, in: .rect(cornerRadius: 14))
+        .padding(.horizontal, Theme.Spacing.md)
+        .padding(.vertical, Theme.Spacing.sm)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Expandable Expert Vote Card
+// MARK: - Expandable Expert Vote Card (Content Layer — Zero Glass-on-Glass)
 
 struct ExpandableExpertVoteCard: View {
     let expert: Expert
@@ -305,6 +320,7 @@ struct ExpandableExpertVoteCard: View {
     let mode: SignalMode
     var showToggle: Bool = true
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded = false
 
     private var unavailable: Bool { expert.aiOnly && mode == .quant }
@@ -319,122 +335,133 @@ struct ExpandableExpertVoteCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: expert.icon)
-                    .font(.title3)
-                    .foregroundStyle(accentColor)
-                    .frame(width: 40, height: 40)
-                    .glassEffect(.regular.tint(accentColor.opacity(0.28)), in: .circle)
+        SurfaceCard(cornerRadius: Theme.Radius.xl,
+                    tint: vote?.isVeto == true ? Theme.amber : nil,
+                    padding: Theme.Spacing.lg) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.md) {
+                HStack(alignment: .center, spacing: Theme.Spacing.md) {
+                    Image(systemName: expert.icon)
+                        .font(.headline)
+                        .foregroundStyle(accentColor)
+                        .frame(width: 40, height: 40)
+                        .background(accentColor.opacity(0.14), in: .circle)
+                        .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(expert.name).font(.subheadline.weight(.semibold))
-                        if expert.hasVeto {
-                            Text("VETO").font(.caption2.weight(.heavy)).foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                        HStack(spacing: Theme.Spacing.sm) {
+                            Text(expert.name).font(.subheadline.weight(.semibold))
+                            if expert.hasVeto {
+                                Text("VETO").font(.caption2.weight(.heavy)).foregroundStyle(Theme.amber)
+                            }
+                            if expert.aiOnly {
+                                Text("AI").font(.caption2.weight(.heavy)).foregroundStyle(Theme.violet)
+                            }
                         }
-                        if expert.aiOnly {
-                            Text("AI").font(.caption2.weight(.heavy)).foregroundStyle(Theme.violet)
+
+                        HStack(spacing: Theme.Spacing.sm) {
+                            if !expert.hasVeto && !expert.aiOnly {
+                                Text(String(format: "Wt %.2fx", effectiveWeight))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                            if let stat, let wr = stat.rawWinRate, stat.sampleCount > 0 {
+                                Text(String(format: "WR %.0f%% (%d)", wr * 100, stat.sampleCount))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(wr >= 0.55 ? Theme.up : wr <= 0.42 ? Theme.down : .secondary)
+                                    .monospacedDigit()
+                            } else if !expert.hasVeto && !expert.aiOnly {
+                                Text("WR: collecting trades")
+                                    .font(.caption2).foregroundStyle(.tertiary)
+                            }
                         }
                     }
 
-                    HStack(spacing: 8) {
-                        if !expert.hasVeto && !expert.aiOnly {
-                            Text(String(format: "Wt %.2fx", effectiveWeight))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        }
-                        if let stat, let wr = stat.rawWinRate, stat.sampleCount > 0 {
-                            Text(String(format: "WR %.0f%% (%d)", wr * 100, stat.sampleCount))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(wr >= 0.55 ? Theme.up : wr <= 0.42 ? Theme.down : .secondary)
-                                .monospacedDigit()
-                        } else if !expert.hasVeto && !expert.aiOnly {
-                            Text("WR: collecting trades")
-                                .font(.caption2).foregroundStyle(.tertiary)
-                        }
+                    Spacer(minLength: Theme.Spacing.xs)
+
+                    if let vote {
+                        scorePill(vote)
                     }
-                }
 
-                Spacer(minLength: 4)
-
-                if let vote {
-                    scorePill(vote)
-                }
-
-                if showToggle {
-                    Toggle("", isOn: $isOn)
-                        .labelsHidden()
-                        .tint(Theme.accent)
-                        .disabled(unavailable)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.snappy) { expanded.toggle() }
-            }
-
-            // Score meter bar (-100 ... +100) for active directional experts
-            if let vote, vote.isActive, !expert.hasVeto {
-                ScoreDivergingBar(score: vote.score)
-            }
-
-            // Top summary line even when collapsed
-            if let firstReason = vote?.reasons.first {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(firstReason)
-                        .font(.caption)
-                        .foregroundStyle(vote?.isVeto == true ? Theme.amber : .secondary)
-                        .lineLimit(expanded ? nil : 1)
-                    Spacer(minLength: 4)
-                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.tertiary)
+                    if showToggle {
+                        Toggle(expert.name, isOn: $isOn)
+                            .labelsHidden()
+                            .tint(Theme.accent)
+                            .disabled(unavailable)
+                    }
                 }
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    withAnimation(.snappy) { expanded.toggle() }
-                }
-            } else {
-                Text(expert.inputs)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(expanded ? nil : 2)
-            }
+                .onTapGesture { toggleExpand() }
 
-            if expanded, let vote {
-                VStack(alignment: .leading, spacing: 8) {
-                    if vote.reasons.count > 1 {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(Array(vote.reasons.dropFirst().enumerated()), id: \.offset) { _, reason in
-                                HStack(alignment: .top, spacing: 6) {
-                                    Text("•").foregroundStyle(accentColor)
-                                    Text(reason).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                    if !vote.metrics.isEmpty {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6)], spacing: 6) {
-                            ForEach(vote.metrics.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
-                                HStack(spacing: 4) {
-                                    Text(k).font(.caption2).foregroundStyle(.secondary)
-                                    Spacer(minLength: 2)
-                                    Text(v).font(.caption2.weight(.semibold)).monospacedDigit()
-                                }
-                                .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 8))
-                            }
-                        }
-                    }
+                if let vote, vote.isActive, !expert.hasVeto {
+                    ScoreDivergingBar(score: vote.score)
                 }
-                .padding(.top, 2)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+
+                if let firstReason = vote?.reasons.first {
+                    Button(action: toggleExpand) {
+                        HStack(alignment: .top, spacing: Theme.Spacing.sm) {
+                            Text(firstReason)
+                                .font(.caption)
+                                .foregroundStyle(vote?.isVeto == true ? Theme.amber : .secondary)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(expanded ? nil : 1)
+                            Spacer(minLength: Theme.Spacing.xs)
+                            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 28, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Collapse \(expert.name) details" : "Expand \(expert.name) details")
+                } else {
+                    Text(expert.inputs)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(expanded ? nil : 2)
+                }
+
+                if expanded, let vote {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                        if vote.reasons.count > 1 {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                                ForEach(Array(vote.reasons.dropFirst().enumerated()), id: \.offset) { _, reason in
+                                    HStack(alignment: .top, spacing: Theme.Spacing.sm) {
+                                        Text("•").foregroundStyle(accentColor)
+                                        Text(reason).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                            }
+                        }
+                        if !vote.metrics.isEmpty {
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: Theme.Spacing.sm)], spacing: Theme.Spacing.sm) {
+                                ForEach(vote.metrics.sorted(by: { $0.key < $1.key }), id: \.key) { k, v in
+                                    HStack(spacing: Theme.Spacing.xs) {
+                                        Text(k).font(.caption2).foregroundStyle(.secondary)
+                                        Spacer(minLength: 2)
+                                        Text(v).font(.caption2.weight(.semibold)).monospacedDigit()
+                                    }
+                                    .padding(.horizontal, Theme.Spacing.sm)
+                                    .padding(.vertical, Theme.Spacing.xs)
+                                    .background(Theme.surfaceElevated, in: RoundedRectangle(cornerRadius: Theme.Radius.sm, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                    .padding(.top, Theme.Spacing.xs)
+                    .transition(.opacity)
+                }
             }
         }
-        .padding(14)
         .opacity(unavailable || !isOn ? 0.55 : 1)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+    }
+
+    private func toggleExpand() {
+        if reduceMotion {
+            expanded.toggle()
+        } else {
+            withAnimation(.snappy(duration: 0.24)) { expanded.toggle() }
+        }
     }
 
     private func scorePill(_ vote: ExpertVote) -> some View {
@@ -448,27 +475,29 @@ struct ExpandableExpertVoteCard: View {
         } else if !vote.isActive {
             label = expert.aiOnly ? "AI" : "OFF"
             fg = .secondary
-            bg = Color.primary.opacity(0.08)
+            bg = Theme.surfaceElevated
         } else if expert.hasVeto {
             label = "OK"
             fg = .black
             bg = Theme.up
         } else {
             label = String(format: "%+.0f", vote.score)
-            fg = vote.bias == .neutral ? .primary : .black
-            bg = vote.bias == .neutral ? Color.primary.opacity(0.12) : vote.bias.color
+            fg = vote.bias == .long ? .black : vote.bias == .short ? .white : .primary
+            bg = vote.bias == .neutral ? Theme.surfaceElevated : vote.bias.color
         }
         return Text(label)
             .font(.caption.weight(.heavy))
             .monospacedDigit()
             .foregroundStyle(fg)
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, Theme.Spacing.sm)
+            .padding(.vertical, Theme.Spacing.xs)
             .background(bg, in: .capsule)
     }
 }
 
 struct ScoreDivergingBar: View {
     let score: Double // -100 ... +100
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { geo in
@@ -476,7 +505,7 @@ struct ScoreDivergingBar: View {
             let mag = min(1.0, abs(score) / 100.0) * half
             let color: Color = score >= 15 ? Theme.up : score <= -15 ? Theme.down : .secondary
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.10))
+                Capsule().fill(Theme.surfaceElevated)
                 Rectangle()
                     .fill(Color.primary.opacity(0.25))
                     .frame(width: 1)
@@ -485,9 +514,10 @@ struct ScoreDivergingBar: View {
                     .fill(color.gradient)
                     .frame(width: max(2, mag))
                     .offset(x: score >= 0 ? half : half - mag)
-                    .animation(.snappy, value: score)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: score)
             }
         }
-        .frame(height: 5)
+        .frame(height: 6)
+        .accessibilityHidden(true)
     }
 }

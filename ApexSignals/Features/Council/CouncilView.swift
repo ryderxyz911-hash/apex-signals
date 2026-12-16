@@ -40,13 +40,11 @@ struct CouncilView: View {
         @Bindable var settings = settings
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
-                    // Pair + Timeframe selector bar
+                LazyVStack(spacing: Theme.Spacing.md) {
                     pairSelectorCard
 
-                    // Mode picker
-                    GlassCard(cornerRadius: 24, padding: 14) {
-                        VStack(alignment: .leading, spacing: 10) {
+                    SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.lg) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                             HStack {
                                 Text("Signal engine").font(.subheadline.weight(.semibold))
                                 Spacer()
@@ -56,7 +54,8 @@ struct CouncilView: View {
                                     Text("LIVE · ON-DEVICE")
                                         .font(.caption2.weight(.heavy))
                                         .foregroundStyle(Theme.up)
-                                        .padding(.horizontal, 8).padding(.vertical, 3)
+                                        .padding(.horizontal, Theme.Spacing.sm)
+                                        .padding(.vertical, Theme.Spacing.xs)
                                         .background(Theme.up.opacity(0.16), in: .capsule)
                                 }
                             }
@@ -71,21 +70,18 @@ struct CouncilView: View {
                         }
                     }
 
-                    // Live animated Confidence Gauge + Trade Plan / Veto Banner
                     if let signal {
                         ConfidenceGaugeCard(
                             signal: signal,
                             isEvaluating: isEvaluating,
-                            onPaperTrade: {
-                                portfolio.openPaperTrade(from: signal)
-                            },
+                            onPaperTrade: { portfolio.openPaperTrade(from: signal) },
                             hasOpenPaperTrade: hasOpenPaper
                         )
                     } else if isEvaluating {
-                        GlassCard(cornerRadius: 26, padding: 24) {
-                            HStack(spacing: 14) {
+                        SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.xl) {
+                            HStack(spacing: Theme.Spacing.md) {
                                 ProgressView()
-                                VStack(alignment: .leading, spacing: 4) {
+                                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
                                     Text("Running Quant Council…").font(.headline)
                                     Text("Fetching \(selectedTimeframe.label) + \(selectedTimeframe.confirmationTimeframes.map(\.label).joined(separator: " & ")) candles and derivatives feeds.")
                                         .font(.caption).foregroundStyle(.secondary)
@@ -96,12 +92,10 @@ struct CouncilView: View {
                         ErrorBanner(message: err) { Task { await evaluateNow() } }
                     }
 
-                    // Live derivatives & sentiment context
                     if let context = result?.context {
                         MarketContextStrip(context: context)
                     }
 
-                    // Experts roster header
                     HStack {
                         Text("Expert votes").font(.headline)
                         Spacer()
@@ -109,9 +103,10 @@ struct CouncilView: View {
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Theme.cyan)
                         Text("· \(settings.enabledExperts.count)/\(Expert.allCases.count)")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, Theme.Spacing.xs)
+                    .padding(.top, Theme.Spacing.xs)
 
                     let weights = portfolio.effectiveWeights(symbol: selectedSymbol, timeframe: selectedTimeframe)
                     ForEach(Expert.allCases) { expert in
@@ -138,24 +133,26 @@ struct CouncilView: View {
 
                     Text("Tap any expert card to inspect its full reasoning and indicator metrics. Weights adapt automatically to each expert's rolling 50-signal win rate and can be overridden in Settings.")
                         .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
+                        .padding(.horizontal, Theme.Spacing.xs)
                 }
-                .padding(.horizontal)
-                .padding(.bottom, 24)
+                .padding(.horizontal, Theme.Spacing.lg)
+                .padding(.bottom, Theme.Spacing.xxl)
             }
             .background(AppBackground())
             .navigationTitle("Expert Council")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: ChartRoute(symbol: selectedSymbol)) {
-                        Label("Chart", systemImage: "chart.xyaxis.line")
+                        Image(systemName: "chart.xyaxis.line")
                     }
+                    .accessibilityLabel("Open \(Symbol.base(of: selectedSymbol)) chart")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { Task { await evaluateNow() } } label: {
                         Image(systemName: "arrow.clockwise")
                     }
                     .disabled(isEvaluating)
+                    .accessibilityLabel("Refresh Quant Council")
                 }
             }
             .navigationDestination(for: ChartRoute.self) { route in
@@ -176,28 +173,28 @@ struct CouncilView: View {
     }
 
     private var pairSelectorCard: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: Theme.Spacing.sm) {
             ScrollView(.horizontal, showsIndicators: false) {
-                GlassEffectContainer(spacing: 8) {
-                    HStack(spacing: 8) {
+                GlassEffectContainer(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         ForEach(availableSymbols, id: \.self) { sym in
                             Button {
-                                withAnimation(.snappy) { selectedSymbol = sym }
+                                withAnimation(.snappy(duration: 0.22)) { selectedSymbol = sym }
                             } label: {
-                                HStack(spacing: 6) {
+                                HStack(spacing: Theme.Spacing.xs) {
                                     Text(Symbol.base(of: sym)).font(.subheadline.weight(.bold))
                                     if let cached = council.cachedSignal(symbol: sym, market: settings.marketType, timeframe: selectedTimeframe),
                                        cached.side != .neutral {
                                         Circle()
                                             .fill(cached.accentColor)
-                                            .frame(width: 7, height: 7)
+                                            .frame(width: 8, height: 8)
                                     }
                                 }
                             }
                             .buttonStyle(GlassChipStyle(selected: sym == selectedSymbol))
                         }
                     }
-                    .padding(.horizontal, 2)
+                    .padding(.horizontal, Theme.Spacing.xs)
                 }
             }
             .scrollClipDisabled()
@@ -217,4 +214,18 @@ struct CouncilView: View {
             portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
         }
     }
+}
+
+#Preview {
+    let settings = AppSettings(defaults: UserDefaults(suiteName: "preview-council")!)
+    let market = MarketDataService(settings: settings)
+    let watchlist = WatchlistStore(market: market, settings: settings)
+    let council = CouncilRunner(market: market, settings: settings)
+    let portfolio = PortfolioStore(settings: settings)
+    CouncilView()
+        .environment(settings)
+        .environment(market)
+        .environment(watchlist)
+        .environment(council)
+        .environment(portfolio)
 }

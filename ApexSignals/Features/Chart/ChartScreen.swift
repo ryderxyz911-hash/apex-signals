@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Full chart screen: live price header, timeframe chips, switchable chart engine with Entry/SL/TP overlays,
-/// and interactive Quant Council signal strip.
+/// Full chart screen: live price header, Liquid Glass timeframe bar, switchable chart engine
+/// with Entry/SL/TP overlays, and interactive Quant Council signal strip.
 struct ChartScreen: View {
     let symbol: String
 
@@ -27,7 +27,7 @@ struct ChartScreen: View {
 
     var body: some View {
         @Bindable var vm = vm
-        VStack(spacing: 12) {
+        VStack(spacing: Theme.Spacing.md) {
             PriceHeader(symbol: symbol, ticker: ticker, last: vm.last, isLive: vm.isLive,
                         source: vm.source, market: vm.market)
             TimeframeBar(selection: $vm.timeframe)
@@ -40,8 +40,8 @@ struct ChartScreen: View {
                 onTap: { showCouncilSheet = true }
             )
         }
-        .padding(.horizontal)
-        .padding(.bottom, 8)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .padding(.bottom, Theme.Spacing.sm)
         .background(AppBackground())
         .navigationTitle(Symbol.base(of: symbol))
         .navigationBarTitleDisplayMode(.inline)
@@ -88,6 +88,7 @@ struct ChartScreen: View {
             } label: {
                 Image(systemName: engine.icon)
             }
+            .accessibilityLabel("Chart engine and overlays")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -96,11 +97,13 @@ struct ChartScreen: View {
                 Image(systemName: store.contains(symbol) ? "star.fill" : "star")
                     .foregroundStyle(store.contains(symbol) ? Theme.amber : .primary)
             }
+            .accessibilityLabel(store.contains(symbol) ? "Remove from watchlist" : "Add to watchlist")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { showFullScreen = true } label: {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
+            .accessibilityLabel("Full screen chart")
         }
     }
 
@@ -111,16 +114,17 @@ struct ChartScreen: View {
                 ProgressView().controlSize(.large)
             }
             if let error = vm.errorMessage, vm.candles.isEmpty {
-                VStack(spacing: 10) {
+                VStack(spacing: Theme.Spacing.md) {
                     Image(systemName: "wifi.exclamationmark").font(.largeTitle).foregroundStyle(Theme.down)
                     Text(error).font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
                 }
-                .padding()
+                .padding(Theme.Spacing.lg)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 26))
+        .padding(Theme.Spacing.sm)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.card, style: .continuous).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -155,12 +159,12 @@ struct ChartEngineView: View {
         case .tradingView:
             TradingViewWidgetView(symbol: vm.symbol, exchange: settings.primaryExchange, market: vm.market,
                                   timeframe: vm.timeframe, isDark: isDark)
-                .clipShape(.rect(cornerRadius: 18))
+                .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.lg, style: .continuous))
         }
     }
 }
 
-// MARK: - Header
+// MARK: - Header (Content Layer)
 
 struct PriceHeader: View {
     let symbol: String
@@ -173,19 +177,19 @@ struct PriceHeader: View {
     private var price: Double? { last?.close ?? ticker?.lastPrice }
 
     var body: some View {
-        GlassCard(cornerRadius: 24, padding: 14) {
-            HStack(alignment: .center, spacing: 12) {
+        SurfaceCard(cornerRadius: Theme.Radius.card, padding: Theme.Spacing.md) {
+            HStack(alignment: .center, spacing: Theme.Spacing.md) {
                 CoinAvatar(base: Symbol.base(of: symbol), size: 44)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         Text(Symbol.base(of: symbol)).font(.title3.weight(.bold))
                         Text("/USDT").font(.subheadline).foregroundStyle(.secondary)
                         Text(market.shortLabel)
                             .font(.caption2.weight(.heavy))
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(Theme.violet.opacity(0.25), in: .capsule)
+                            .padding(.horizontal, Theme.Spacing.sm).padding(.vertical, 2)
+                            .background(Theme.violet.opacity(0.22), in: .capsule)
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         LiveDot(isLive: isLive)
                         Text(isLive ? "LIVE" : "CONNECTING")
                             .font(.caption2.weight(.bold))
@@ -196,12 +200,12 @@ struct PriceHeader: View {
                     }
                 }
                 Spacer()
-                VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: Theme.Spacing.xs) {
                     Text(price.map(Format.price) ?? "—")
                         .font(.title2.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText(value: price ?? 0))
-                        .animation(.snappy, value: price)
+                        .animation(.snappy(duration: 0.22), value: price)
                     if let t = ticker { ChangePill(percent: t.changePercent, compact: true) }
                 }
             }
@@ -213,7 +217,7 @@ struct PriceHeader: View {
                     Spacer()
                     stat("24h Vol", "$" + Format.compact(t.quoteVolume))
                 }
-                .padding(.top, 8)
+                .padding(.top, Theme.Spacing.sm)
             }
         }
     }
@@ -223,31 +227,31 @@ struct PriceHeader: View {
             Text(title).font(.caption2).foregroundStyle(.secondary)
             Text(value).font(.caption.weight(.semibold)).monospacedDigit()
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Timeframes
+// MARK: - Timeframes (Control Layer Liquid Glass)
 
 struct TimeframeBar: View {
     @Binding var selection: Timeframe
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
+            GlassEffectContainer(spacing: Theme.Spacing.sm) {
+                HStack(spacing: Theme.Spacing.sm) {
                     ForEach(Timeframe.chartChoices) { tf in
                         Button {
-                            withAnimation(.snappy) { selection = tf }
+                            withAnimation(.snappy(duration: 0.22)) { selection = tf }
                         } label: {
                             Text(tf.label)
                                 .font(.footnote.weight(.semibold))
-                                .frame(minWidth: 34)
-                                .padding(.vertical, 2)
+                                .frame(minWidth: 32)
                         }
                         .buttonStyle(GlassChipStyle(selected: tf == selection))
                     }
                 }
-                .padding(.horizontal, 2)
+                .padding(.horizontal, Theme.Spacing.xs)
             }
         }
         .scrollClipDisabled()
@@ -259,15 +263,16 @@ struct GlassChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .padding(.horizontal, Theme.Spacing.md)
+            .frame(minHeight: 36)
             .foregroundStyle(selected ? Color.black : Color.primary)
+            .contentShape(.capsule)
             .glassEffect(selected ? .regular.tint(Theme.accent).interactive() : .regular.interactive(), in: .capsule)
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
     }
 }
 
-// MARK: - Live Council Signal Strip
+// MARK: - Live Council Signal Strip (Content Layer)
 
 struct CouncilSignalStrip: View {
     let trend: TrendSnapshot
@@ -278,9 +283,11 @@ struct CouncilSignalStrip: View {
 
     var body: some View {
         Button(action: onTap) {
-            GlassCard(cornerRadius: 22, tint: signal.flatMap { $0.side == .neutral && !$0.isVetoed ? nil : $0.accentColor }, padding: 12) {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
+            SurfaceCard(cornerRadius: Theme.Radius.xl,
+                        tint: signal.flatMap { $0.side == .neutral && !$0.isVetoed ? nil : $0.accentColor },
+                        padding: Theme.Spacing.md) {
+                VStack(spacing: Theme.Spacing.sm) {
+                    HStack(spacing: Theme.Spacing.sm) {
                         if let signal {
                             SignalBadgePill(signal: signal, compact: false)
                             ForEach(signal.htfConfirmations) { htf in
@@ -295,7 +302,7 @@ struct CouncilSignalStrip: View {
                             pill("EMA20", trend.vsEMA20)
                             pill("EMA50", trend.vsEMA50)
                         }
-                        Spacer(minLength: 4)
+                        Spacer(minLength: Theme.Spacing.xs)
                         if let rsi = trend.rsi {
                             Text("RSI \(String(format: "%.0f", rsi))")
                                 .font(.caption.weight(.bold)).monospacedDigit()
@@ -307,7 +314,7 @@ struct CouncilSignalStrip: View {
                     }
 
                     if let plan = signal?.tradePlan, signal?.isActionable == true {
-                        HStack(spacing: 10) {
+                        HStack(spacing: Theme.Spacing.md) {
                             miniLevel("E", plan.entry, Theme.cyan)
                             miniLevel("SL", plan.stopLoss, Theme.down)
                             miniLevel("TP1", plan.tp1, Theme.up)
@@ -317,7 +324,7 @@ struct CouncilSignalStrip: View {
                                 .foregroundStyle(Theme.up)
                         }
                     } else if let veto = signal?.vetoReasons.first {
-                        HStack(spacing: 6) {
+                        HStack(spacing: Theme.Spacing.sm) {
                             Image(systemName: "shield.slash.fill").font(.caption2).foregroundStyle(Theme.amber)
                             Text(veto).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                             Spacer(minLength: 0)
@@ -327,10 +334,11 @@ struct CouncilSignalStrip: View {
             }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Inspect Quant Council signal breakdown")
     }
 
     private func miniLevel(_ k: String, _ v: Double, _ color: Color) -> some View {
-        HStack(spacing: 3) {
+        HStack(spacing: Theme.Spacing.xs) {
             Text(k).font(.caption2.weight(.bold)).foregroundStyle(color)
             Text(Format.price(v)).font(.caption2.weight(.semibold)).monospacedDigit()
         }
@@ -338,13 +346,13 @@ struct CouncilSignalStrip: View {
 
     private func pill(_ name: String, _ pos: TrendSnapshot.Position) -> some View {
         let color: Color = pos == .above ? Theme.up : pos == .below ? Theme.down : .secondary
-        return HStack(spacing: 3) {
+        return HStack(spacing: Theme.Spacing.xs) {
             Image(systemName: pos == .above ? "arrow.up" : pos == .below ? "arrow.down" : "minus")
                 .font(.caption2.weight(.bold))
             Text(name).font(.caption2.weight(.semibold))
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 8).padding(.vertical, 5)
+        .padding(.horizontal, Theme.Spacing.sm).padding(.vertical, Theme.Spacing.xs)
         .background(color.opacity(0.14), in: .capsule)
     }
 }
@@ -366,7 +374,7 @@ struct ChartCouncilSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                LazyVStack(spacing: Theme.Spacing.md) {
                     if let signal = vm.signal {
                         ConfidenceGaugeCard(
                             signal: signal,
@@ -375,7 +383,7 @@ struct ChartCouncilSheet: View {
                             hasOpenPaperTrade: hasOpenPaper
                         )
                     } else {
-                        ProgressView("Running Quant Council…").padding(.top, 30)
+                        ProgressView("Running Quant Council…").padding(.top, Theme.Spacing.xxl)
                     }
 
                     if let context = vm.context {
@@ -403,7 +411,7 @@ struct ChartCouncilSheet: View {
                         }
                     }
                 }
-                .padding()
+                .padding(Theme.Spacing.lg)
             }
             .background(AppBackground())
             .navigationTitle("\(Symbol.base(of: vm.symbol)) · \(vm.timeframe.label) Council")
@@ -413,6 +421,7 @@ struct ChartCouncilSheet: View {
                     Button { Task { await vm.refreshCouncil() } } label: {
                         Image(systemName: "arrow.clockwise")
                     }
+                    .accessibilityLabel("Refresh Council")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
@@ -422,7 +431,7 @@ struct ChartCouncilSheet: View {
     }
 }
 
-// MARK: - Full screen
+// MARK: - Full screen (Control Layer Liquid Glass Close Button)
 
 struct FullScreenChart: View {
     let vm: ChartViewModel
@@ -435,13 +444,16 @@ struct FullScreenChart: View {
         ZStack(alignment: .topTrailing) {
             AppBackground()
             ChartEngineView(vm: vm, engine: engine, settings: settings, isDark: scheme == .dark)
-                .padding(.horizontal, 8)
-                .padding(.top, 4)
+                .padding(.horizontal, Theme.Spacing.sm)
+                .padding(.top, Theme.Spacing.xs)
             Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.headline).padding(10)
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .frame(width: 44, height: 44)
             }
             .buttonStyle(.glass)
-            .padding(12)
+            .accessibilityLabel("Exit full screen")
+            .padding(Theme.Spacing.md)
         }
         .onAppear { rotate(.landscapeRight) }
         .onDisappear { rotate(.portrait) }
