@@ -223,6 +223,12 @@ if !offlineOnly {
     check("MarketContext full fallback",
           ctx.orderBook != nil && ctx.funding != nil && ctx.openInterest != nil && ctx.longShort != nil && ctx.liquidations != nil && ctx.fearGreed != nil,
           "ob=\(ctx.orderBook != nil) fr=\(ctx.funding != nil) oi=\(ctx.openInterest != nil) ls=\(ctx.longShort != nil) liq=\(ctx.liquidations != nil) fng=\(ctx.fearGreed?.value ?? -1)")
+
+    let runner = await MainActor.run { CouncilRunner(market: market, settings: settings) }
+    let evalResult = await runner.evaluate(symbol: "BTCUSDT", timeframe: .m15, market: .futures)
+    check("Live MTF CouncilRunner (BTC 15m -> 1h & 4h)",
+          evalResult != nil && evalResult!.signal.htfConfirmations.count == 2 && evalResult!.signal.votes.count == Expert.allCases.count,
+          evalResult.map { "\($0.signal.summary) · HTF=\($0.signal.htfConfirmations.map { "\($0.timeframe.label):\($0.bias.label)" })" } ?? "nil")
 }
 
 print("\nSUMMARY: \(passCount) passed, \(failCount) failed")
