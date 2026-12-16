@@ -59,137 +59,142 @@ struct PortfolioView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                LazyVStack(spacing: Theme.Spacing.md) {
-                    DisciplineBanner(
-                        status: psychology.disciplineSnapshot.status,
-                        onLockExpired: refreshDiscipline,
-                        onOpenSettings: { router.openSettings() }
+            portfolioScrollView
+                .navigationTitle("Portfolio")
+                .toolbar { portfolioToolbar }
+                .confirmationDialog("Reset paper account?", isPresented: $showResetConfirm, titleVisibility: .visible) {
+                    Button("Reset to $\(Format.price(settings.paperStartingBalance))", role: .destructive) {
+                        portfolio.resetPaperAccount()
+                        refreshDiscipline()
+                    }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("This clears all paper trades, signal history, and tracked expert win rates. Your Trade Journal entries are preserved.")
+                }
+                .sheet(item: $activeSheet) { sheet in
+                    sheetDestination(for: sheet)
+                }
+                .navigationDestination(for: ChartRoute.self) { route in
+                    ChartScreen(
+                        symbol: route.symbol,
+                        timeframe: route.timeframe ?? settings.defaultTimeframe,
+                        market: route.market ?? settings.marketType
                     )
+                }
+        }
+        .modifier(PortfolioLifecycleModifier(
+            onRefreshDiscipline: refreshDiscipline,
+            onSyncPositionsIfNeeded: syncPositionsIfNeeded
+        ))
+    }
 
-                    if trading.executionMode != .paper {
-                        AutoTradingStatusControl(
-                            compact: false,
-                            onOpenSettings: { router.openSettings() }
-                        )
-                    }
+    private var portfolioScrollView: some View {
+        ScrollView {
+            LazyVStack(spacing: Theme.Spacing.md) {
+                headerCardsSection
+                activeTabSection
+            }
+            .padding(.horizontal, Theme.Spacing.lg)
+            .padding(.bottom, Theme.Spacing.xxl)
+        }
+        .background(AppBackground())
+        .refreshable {
+            await handlePullToRefresh()
+        }
+    }
 
-                    accountHeroCard
+    @ViewBuilder
+    private var headerCardsSection: some View {
+        DisciplineBanner(
+            status: psychology.disciplineSnapshot.status,
+            onLockExpired: refreshDiscipline,
+            onOpenSettings: { router.openSettings() }
+        )
 
-                    PortfolioSectionBar(selection: $activeTab)
+        if trading.executionMode != .paper {
+            AutoTradingStatusControl(
+                compact: false,
+                onOpenSettings: { router.openSettings() }
+            )
+        }
 
-                    if activeTab != .backtest && activeTab != .journal {
-                        kpiGrid
-                        if stats.equityCurve.count > 1 {
-                            equityCurveCard
-                        }
-                    }
+        accountHeroCard
 
-                    switch activeTab {
-                    case .positions:
-                        positionsSection
-                    case .leaderboard:
-                        leaderboardSection
-                    case .backtest:
-                        BacktestView()
-                    case .journal:
-                        JournalView(
-                            onCreateEntry: { activeSheet = .journalNew },
-                            onEditEntry: { activeSheet = .journalEdit($0) },
-                            onOpenWeeklyReview: { activeSheet = .weeklyReview }
-                        )
-                    case .signals:
-                        signalsSection
-                    }
-                }
-                .padding(.horizontal, Theme.Spacing.lg)
-                .padding(.bottom, Theme.Spacing.xxl)
-            }
-            .background(AppBackground())
-            .navigationTitle("Portfolio")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            activeSheet = .journalNew
-                        } label: {
-                            Label("New Journal Entry", systemImage: "square.and.pencil")
-                        }
-                        Button {
-                            activeSheet = .weeklyReview
-                        } label: {
-                            Label("Weekly AI Review", systemImage: "sparkles")
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            showResetConfirm = true
-                        } label: {
-                            Label("Reset Paper Account", systemImage: "arrow.counterclockwise")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel("Portfolio options")
-                }
-            }
-            .confirmationDialog("Reset paper account?", isPresented: $showResetConfirm, titleVisibility: .visible) {
-                Button("Reset to $\(Format.price(settings.paperStartingBalance))", role: .destructive) {
-                    portfolio.resetPaperAccount()
-                    refreshDiscipline()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("This clears all paper trades, signal history, and tracked expert win rates. Your Trade Journal entries are preserved.")
-            }
-            .sheet(item: $activeSheet) { sheet in
-                sheetDestination(for: sheet)
-            }
-            .refreshable {
-                if trading.executionMode != .paper,
-                   trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment) {
-                    await trading.refreshPositions()
-                }
-                refreshDiscipline()
-            }
-            .onAppear {
-                refreshDiscipline()
-                if trading.executionMode != .paper,
-                   trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment),
-                   trading.livePositions.isEmpty,
-                   !trading.isRefreshingPositions {
-                    Task { await trading.refreshPositions() }
-                }
-            }
-            .onChange(of: portfolio.positions) { _, _ in
-                refreshDiscipline()
-            }
-            .onChange(of: psychology.config) { _, _ in
-                refreshDiscipline()
-            }
-            .onChange(of: trading.receipts) { _, _ in
-                refreshDiscipline()
-            }
-            .onChange(of: trading.closedOutcomes) { _, _ in
-                refreshDiscipline()
-            }
-            .onChange(of: trading.livePositions) { _, _ in
-                refreshDiscipline()
-            }
-            .onChange(of: trading.executionMode) { _, newMode in
-                refreshDiscipline()
-                if newMode != .paper,
-                   trading.hasCredentials(exchange: trading.selectedExchange, environment: newMode.environment) {
-                    Task { await trading.refreshPositions() }
-                }
-            }
-            .navigationDestination(for: ChartRoute.self) { route in
-                ChartScreen(
-                    symbol: route.symbol,
-                    timeframe: route.timeframe ?? settings.defaultTimeframe,
-                    market: route.market ?? settings.marketType
-                )
+        PortfolioSectionBar(selection: $activeTab)
+
+        if activeTab != .backtest && activeTab != .journal {
+            kpiGrid
+            if stats.equityCurve.count > 1 {
+                equityCurveCard
             }
         }
+    }
+
+    @ViewBuilder
+    private var activeTabSection: some View {
+        switch activeTab {
+        case .positions:
+            positionsSection
+        case .leaderboard:
+            leaderboardSection
+        case .backtest:
+            BacktestView()
+        case .journal:
+            JournalView(
+                onCreateEntry: { activeSheet = .journalNew },
+                onEditEntry: { activeSheet = .journalEdit($0) },
+                onOpenWeeklyReview: { activeSheet = .weeklyReview }
+            )
+        case .signals:
+            signalsSection
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var portfolioToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Button {
+                    activeSheet = .journalNew
+                } label: {
+                    Label("New Journal Entry", systemImage: "square.and.pencil")
+                }
+                Button {
+                    activeSheet = .weeklyReview
+                } label: {
+                    Label("Weekly AI Review", systemImage: "sparkles")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    showResetConfirm = true
+                } label: {
+                    Label("Reset Paper Account", systemImage: "arrow.counterclockwise")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+            .accessibilityLabel("Portfolio options")
+        }
+    }
+
+    private func handlePullToRefresh() async {
+        if trading.executionMode != .paper,
+           trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment) {
+            await trading.refreshPositions()
+        }
+        refreshDiscipline()
+    }
+
+    private func syncPositionsIfNeeded(onlyIfEmpty: Bool) {
+        guard trading.executionMode != .paper,
+              trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment),
+              !trading.isRefreshingPositions else {
+            return
+        }
+        if onlyIfEmpty && !trading.livePositions.isEmpty {
+            return
+        }
+        Task { await trading.refreshPositions() }
     }
 
     @ViewBuilder
@@ -544,6 +549,46 @@ struct PortfolioView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+}
+
+// MARK: - Portfolio Lifecycle & Sync Modifier
+
+private struct PortfolioLifecycleModifier: ViewModifier {
+    @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
+
+    let onRefreshDiscipline: () -> Void
+    let onSyncPositionsIfNeeded: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        let paperObserved = content
+            .onAppear {
+                onRefreshDiscipline()
+                onSyncPositionsIfNeeded(true)
+            }
+            .onChange(of: portfolio.positions) { _, _ in
+                onRefreshDiscipline()
+            }
+            .onChange(of: psychology.config) { _, _ in
+                onRefreshDiscipline()
+            }
+
+        paperObserved
+            .onChange(of: trading.receipts) { _, _ in
+                onRefreshDiscipline()
+            }
+            .onChange(of: trading.closedOutcomes) { _, _ in
+                onRefreshDiscipline()
+            }
+            .onChange(of: trading.livePositions) { _, _ in
+                onRefreshDiscipline()
+            }
+            .onChange(of: trading.executionMode) { _, _ in
+                onRefreshDiscipline()
+                onSyncPositionsIfNeeded(false)
+            }
     }
 }
 

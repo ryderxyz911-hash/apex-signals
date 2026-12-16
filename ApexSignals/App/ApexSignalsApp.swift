@@ -133,8 +133,28 @@ struct RootView: View {
     @State private var wentToBackground = false
 
     var body: some View {
+        tabView
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .tint(Theme.accent)
+            .preferredColorScheme(settings.theme.colorScheme)
+            .sensoryFeedback(.selection, trigger: router.selectedTab) { _, _ in settings.haptics }
+            .task { await watchlist.start() }
+            .task { await alerts.refreshAuthorizationStatus() }
+            .onChange(of: settings.marketType) { _, _ in
+                Task { await watchlist.reload() }
+            }
+            .onChange(of: settings.primaryExchange) { _, _ in
+                Task { await watchlist.reload() }
+            }
+            .onChange(of: settings.autoFallback) { _, _ in
+                Task { await watchlist.reload() }
+            }
+            .modifier(RootTradingSyncModifier(wentToBackground: $wentToBackground))
+    }
+
+    private var tabView: some View {
         @Bindable var router = router
-        TabView(selection: $router.selectedTab) {
+        return TabView(selection: $router.selectedTab) {
             Tab("Markets", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.markets) {
                 MarketsView()
             }
@@ -151,74 +171,80 @@ struct RootView: View {
                 SettingsView()
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .tint(Theme.accent)
-        .preferredColorScheme(settings.theme.colorScheme)
-        .sensoryFeedback(.selection, trigger: router.selectedTab) { _, _ in settings.haptics }
-        .task { await watchlist.start() }
-        .task { await alerts.refreshAuthorizationStatus() }
-        .onAppear {
-            trading.setForegrounded(scenePhase == .active)
-            let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-            if snap.status.isLocked && trading.executionMode.isFullAuto && !trading.isEmergencyPaused {
-                trading.pauseAutoTrading()
+    }
+}
+
+private struct RootTradingSyncModifier: ViewModifier {
+    @Environment(WatchlistStore.self) private var watchlist
+    @Environment(PortfolioStore.self) private var portfolio
+    @Environment(PsychologyStore.self) private var psychology
+    @Environment(TradingCoordinator.self) private var trading
+    @Environment(AlertService.self) private var alerts
+    @Environment(\.scenePhase) private var scenePhase
+    @Binding var wentToBackground: Bool
+
+    func body(content: Content) -> some View {
+        let lifecycleSynced = content
+            .onAppear {
+                trading.setForegrounded(scenePhase == .active)
+                syncDisciplineAndKillSwitch()
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            trading.setForegrounded(phase == .active)
-            switch phase {
-            case .background:
-                wentToBackground = true
-                watchlist.stop()
-            case .active:
-                let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-                if snap.status.isLocked && trading.executionMode.isFullAuto && !trading.isEmergencyPaused {
+            .onChange(of: scenePhase) { _, phase in
+                handleScenePhaseChange(phase)
+            }
+            .onChange(of: psychology.config) { _, _ in
+                syncDisciplineAndKillSwitch()
+            }
+
+        lifecycleSynced
+            .onChange(of: trading.receipts) { _, _ in
+                syncDisciplineAndKillSwitch()
+            }
+            .onChange(of: trading.closedOutcomes) { _, _ in
+                syncDisciplineAndKillSwitch()
+            }
+            .onChange(of: trading.livePositions) { _, _ in
+                syncDisciplineAndKillSwitch()
+            }
+            .onChange(of: psychology.disciplineSnapshot.status) { _, status in
+                if status.isLocked && trading.executionMode.isFullAuto && !trading.isEmergencyPaused {
                     trading.pauseAutoTrading()
                 }
-                if wentToBackground {
-                    wentToBackground = false
-                    Task { await watchlist.start() }
-                    Task { await alerts.refreshAuthorizationStatus() }
-                    if trading.executionMode != .paper,
-                       trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment) {
-                        Task { await trading.refreshPositions() }
-                    }
+            }
+            .onChange(of: trading.executionMode) { _, newMode in
+                if newMode != .paper,
+                   trading.hasCredentials(exchange: trading.selectedExchange, environment: newMode.environment) {
+                    Task { await trading.refreshPositions() }
                 }
-            default:
-                break
             }
+    }
+
+    private func syncDisciplineAndKillSwitch() {
+        let snap = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
+        if snap.status.isLocked && trading.executionMode.isFullAuto && !trading.isEmergencyPaused {
+            trading.pauseAutoTrading()
         }
-        .onChange(of: psychology.config) { _, _ in
-            _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-        }
-        .onChange(of: trading.receipts) { _, _ in
-            _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-        }
-        .onChange(of: trading.closedOutcomes) { _, _ in
-            _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-        }
-        .onChange(of: trading.livePositions) { _, _ in
-            _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
-        }
-        .onChange(of: psychology.disciplineSnapshot.status) { _, status in
-            if status.isLocked && trading.executionMode.isFullAuto && !trading.isEmergencyPaused {
-                trading.pauseAutoTrading()
+    }
+
+    private func handleScenePhaseChange(_ phase: ScenePhase) {
+        trading.setForegrounded(phase == .active)
+        switch phase {
+        case .background:
+            wentToBackground = true
+            watchlist.stop()
+        case .active:
+            syncDisciplineAndKillSwitch()
+            if wentToBackground {
+                wentToBackground = false
+                Task { await watchlist.start() }
+                Task { await alerts.refreshAuthorizationStatus() }
+                if trading.executionMode != .paper,
+                   trading.hasCredentials(exchange: trading.selectedExchange, environment: trading.executionMode.environment) {
+                    Task { await trading.refreshPositions() }
+                }
             }
-        }
-        .onChange(of: trading.executionMode) { _, newMode in
-            if newMode != .paper,
-               trading.hasCredentials(exchange: trading.selectedExchange, environment: newMode.environment) {
-                Task { await trading.refreshPositions() }
-            }
-        }
-        .onChange(of: settings.marketType) { _, _ in
-            Task { await watchlist.reload() }
-        }
-        .onChange(of: settings.primaryExchange) { _, _ in
-            Task { await watchlist.reload() }
-        }
-        .onChange(of: settings.autoFallback) { _, _ in
-            Task { await watchlist.reload() }
+        default:
+            break
         }
     }
 }
