@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   build:
-    # Newest GitHub-hosted Apple image: macOS 27 + Xcode 27 (iOS 27 SDK, latest Liquid Glass).
+    # GitHub's primary Apple Silicon runner pool (macOS 26 + Xcode 26+, iOS 26+ Liquid Glass SDK).
     # Deployment target stays iOS 26.0 (see project.yml).
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 40
     concurrency:
       group: build-${{ github.ref }}
