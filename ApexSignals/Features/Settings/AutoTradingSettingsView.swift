@@ -181,7 +181,7 @@ struct AutoTradingSettingsView: View {
                     .frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.glass)
-                .disabled(!hasTestnetKeys || trading.isAuditingPermissions)
+                .disabled(!hasTestnetKeys || trading.isAuditingPermissions || auditingEnvironment != nil)
 
                 if !hasTestnetKeys {
                     Text("Add your \(exchange.displayName) Testnet key in Exchange API Keys to run Testnet validation.")
@@ -208,7 +208,7 @@ struct AutoTradingSettingsView: View {
                         .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.glass)
-                    .disabled(trading.isAuditingPermissions)
+                    .disabled(trading.isAuditingPermissions || auditingEnvironment != nil)
                 }
             }
             .padding(.vertical, Theme.Spacing.xs)
@@ -348,6 +348,7 @@ struct AutoTradingSettingsView: View {
     }
 
     private func runAudit(environment: TradingEnvironment) {
+        guard auditingEnvironment == nil, !trading.isAuditingPermissions else { return }
         let exchange = trading.selectedExchange
         let market = (exchange == .binance && environment == .testnet) ? binanceTestnetMarket : settings.marketType
         auditingEnvironment = environment

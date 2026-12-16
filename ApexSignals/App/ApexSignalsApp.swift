@@ -212,6 +212,7 @@ private struct RootTradingSyncModifier: ViewModifier {
                 }
             }
             .onChange(of: trading.executionMode) { _, newMode in
+                syncDisciplineAndKillSwitch()
                 if newMode != .paper,
                    trading.hasCredentials(exchange: trading.selectedExchange, environment: newMode.environment) {
                     Task { await trading.refreshPositions() }

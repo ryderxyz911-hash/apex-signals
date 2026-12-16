@@ -7,6 +7,7 @@ struct MarketsView: View {
     @Environment(MarketDataService.self) private var market
     @Environment(CouncilRunner.self) private var council
     @Environment(PortfolioStore.self) private var portfolio
+    @Environment(TradingCoordinator.self) private var trading
     @State private var showAdd = false
     @State private var editMode: EditMode = .inactive
     @State private var isScanningWatchlist = false
@@ -114,7 +115,7 @@ struct MarketsView: View {
             if Task.isCancelled { break }
             let weights = portfolio.effectiveWeights(symbol: sym, timeframe: tf)
             if let res = await council.evaluate(symbol: sym, timeframe: tf, market: m, weights: weights) {
-                portfolio.recordSignal(res.signal, allowAutoPaperTrade: true)
+                portfolio.recordSignal(res.signal, allowAutoPaperTrade: trading.executionMode == .paper)
             }
         }
     }
