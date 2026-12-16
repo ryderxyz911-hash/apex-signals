@@ -40,8 +40,9 @@ check("OKX instId", OKXClient.instId("BTCUSDT", .futures) == "BTC-USDT-SWAP" && 
 check("Confirm TFs 15m", Timeframe.m15.confirmationTimeframes == [.h1, .h4], "\(Timeframe.m15.confirmationTimeframes)")
 check("Confirm TFs 30m", Timeframe.m30.confirmationTimeframes == [.h1, .h4], "\(Timeframe.m30.confirmationTimeframes)")
 
-// Milestone 2: Pure-Swift Indicator & SMC Suite
+// Milestone 2 & 3: Pure-Swift Indicators, SMC, Quant Council & Risk Manager
 runMilestone2IndicatorTests()
+runMilestone3CouncilTests()
 
 // MARK: - Milestone 1: Offline parsers for Binance / Bybit / OKX derivatives & Fear & Greed
 do {
