@@ -106,7 +106,9 @@ struct CouncilView: View {
                         )
                     }
 
-                    signalEngineCard(mode: $settings.signalMode)
+                    if !settings.isSimple || settings.signalMode == .ai {
+                        signalEngineCard(mode: $settings.signalMode)
+                    }
 
                     if let signal = displayedSignal {
                         ConfidenceGaugeCard(
@@ -142,21 +144,25 @@ struct CouncilView: View {
                         }
                     }
 
-                    if let context = quantResult?.context {
-                        MarketContextStrip(context: context)
+                    if settings.isSimple {
+                        simpleExpertsDisclosure
+                    } else {
+                        if let context = quantResult?.context {
+                            MarketContextStrip(context: context)
+                        }
+
+                        expertVotesSection
+
+                        Text("Tap any expert card to inspect its full reasoning and indicator metrics. Weights adapt automatically to each expert's rolling 50-signal win rate and can be overridden in Settings.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, Theme.Spacing.xs)
                     }
-
-                    expertVotesSection
-
-                    Text("Tap any expert card to inspect its full reasoning and indicator metrics. Weights adapt automatically to each expert's rolling 50-signal win rate and can be overridden in Settings.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, Theme.Spacing.xs)
                 }
                 .padding(.horizontal, Theme.Spacing.lg)
                 .padding(.bottom, Theme.Spacing.xxl)
             }
             .background(AppBackground())
-            .navigationTitle("Expert Council")
+            .navigationTitle(settings.isSimple ? "Signals" : "Expert Council")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     NavigationLink(value: ChartRoute(symbol: selectedSymbol, timeframe: selectedTimeframe, market: selectedMarket)) {
@@ -235,6 +241,26 @@ struct CouncilView: View {
             .sensoryFeedback(.selection, trigger: selectedSymbol) { _, _ in settings.haptics }
             .sensoryFeedback(.selection, trigger: selectedTimeframe) { _, _ in settings.haptics }
         }
+    }
+
+    /// Simple mode keeps the expert breakdown one tap away instead of showing eight cards by default.
+    private var simpleExpertsDisclosure: some View {
+        DisclosureGroup {
+            VStack(spacing: Theme.Spacing.md) {
+                if let context = quantResult?.context {
+                    MarketContextStrip(context: context)
+                }
+                expertVotesSection
+            }
+            .padding(.top, Theme.Spacing.md)
+        } label: {
+            Label("See how the experts voted", systemImage: "person.3.fill")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44, alignment: .leading)
+        }
+        .tint(Theme.accent)
+        .padding(.horizontal, Theme.Spacing.lg)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
     }
 
     @ViewBuilder

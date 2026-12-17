@@ -45,6 +45,31 @@ enum AppTheme: String, CaseIterable, Identifiable, Codable, Sendable {
     var title: String { rawValue.capitalized }
 }
 
+/// How much of the app is shown. Simple is the beginner-friendly default: plain-language verdicts and a few
+/// essential settings. Pro reveals the full terminal (expert votes, backtests, weights, auto-trading).
+enum ExperienceLevel: String, CaseIterable, Identifiable, Codable, Sendable {
+    case simple, pro
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .simple: return "Simple"
+        case .pro: return "Pro"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .simple: return "sparkles"
+        case .pro: return "slider.horizontal.3"
+        }
+    }
+    var subtitle: String {
+        switch self {
+        case .simple: return "Clear Buy / Sell / Wait verdicts and only the essential settings."
+        case .pro: return "Full terminal: expert votes, backtests, journal, weights and auto-trading."
+        }
+    }
+}
+
 enum AIProvider: String, CaseIterable, Identifiable, Codable, Sendable {
     case gemini, openai, anthropic, openrouter
     var id: String { rawValue }

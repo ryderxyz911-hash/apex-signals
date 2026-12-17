@@ -18,6 +18,15 @@ extension SignalSide {
         case .neutral: return "minus"
         }
     }
+
+    /// Beginner-friendly verb shown in Simple mode.
+    var plainLabel: String {
+        switch self {
+        case .long: return "Buy"
+        case .short: return "Sell"
+        case .neutral: return "Wait"
+        }
+    }
 }
 
 extension CouncilSignal {
@@ -29,6 +38,22 @@ extension CouncilSignal {
     var badgeText: String {
         if isVetoed { return "VETOED" }
         return side.label
+    }
+
+    /// Plain-language badge for Simple mode.
+    var plainBadgeText: String {
+        if isVetoed { return "Not now" }
+        return side.plainLabel
+    }
+
+    /// One-line explanation of what the verdict means, for Simple mode.
+    var plainExplanation: String {
+        if isVetoed { return "The risk manager says this setup is too risky right now." }
+        switch side {
+        case .long: return "Most experts expect the price to go up."
+        case .short: return "Most experts expect the price to go down."
+        case .neutral: return "No clear edge. Waiting is a position too."
+        }
     }
 }
 
@@ -46,6 +71,7 @@ extension AIProvider {
 // MARK: - Compact Signal Pill (Markets & Chart Strip)
 
 struct SignalBadgePill: View {
+    @Environment(AppSettings.self) private var settings
     let signal: CouncilSignal
     var compact: Bool = true
 
@@ -57,7 +83,7 @@ struct SignalBadgePill: View {
         HStack(spacing: Theme.Spacing.xs) {
             Image(systemName: signal.isVetoed ? "hand.raised.fill" : signal.side.icon)
                 .font(.caption2.weight(.bold))
-            Text(signal.badgeText)
+            Text(settings.isSimple ? signal.plainBadgeText : signal.badgeText)
                 .font(compact ? .caption2.weight(.heavy) : .caption.weight(.heavy))
             if !signal.isVetoed && signal.side != .neutral {
                 Text("\(Int(signal.confidence.rounded()))%")
@@ -89,12 +115,111 @@ struct ConfidenceGaugeCard: View {
     var onSemiAutoTrade: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppSettings.self) private var settings
 
     private var scoreFraction: Double {
         max(0, min(1, (signal.rawScore + 100) / 200))
     }
 
+    private var verb: String {
+        settings.isSimple ? signal.side.plainLabel : signal.side.label
+    }
+
+    @ViewBuilder
     var body: some View {
+        if settings.isSimple {
+            simpleBody
+        } else {
+            proBody
+        }
+    }
+
+    // MARK: Simple (beginner) layout
+
+    private var simpleBody: some View {
+        SurfaceCard(cornerRadius: Theme.Radius.card,
+                    tint: signal.side == .neutral && !signal.isVetoed ? nil : signal.accentColor,
+                    padding: Theme.Spacing.xl) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.lg) {
+                simpleVerdictHeader
+                simpleConfidenceBar
+                Text(signal.plainExplanation)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if signal.isVetoed {
+                    simpleVetoNote
+                }
+                if let plan = signal.tradePlan, !signal.isVetoed {
+                    SimpleTradePlan(plan: plan)
+                    if signal.isActionable {
+                        tradeExecutionActionSection
+                        Text("Practice trades use virtual money, so nothing real is at risk.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var simpleVerdictHeader: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.md) {
+            Image(systemName: signal.isVetoed ? "hand.raised.fill" : signal.side.icon)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(signal.accentColor)
+                .accessibilityHidden(true)
+            Text(signal.plainBadgeText)
+                .font(.largeTitle.weight(.heavy))
+                .foregroundStyle(signal.accentColor)
+            if isEvaluating { ProgressView().controlSize(.small) }
+            Spacer(minLength: 0)
+            Text(signal.timeframe.label)
+                .font(.caption.weight(.bold))
+                .padding(.horizontal, Theme.Spacing.md)
+                .padding(.vertical, Theme.Spacing.xs)
+                .background(Theme.surfaceElevated, in: .capsule)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(signal.plainBadgeText), \(signal.timeframe.label) timeframe")
+    }
+
+    private var simpleConfidenceBar: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+            HStack {
+                Text("How sure are we?").font(.footnote).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int(signal.confidence.rounded()))%")
+                    .font(.footnote.weight(.bold))
+                    .monospacedDigit()
+            }
+            ProgressView(value: max(0, min(100, signal.confidence)), total: 100)
+                .tint(signal.accentColor)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Confidence \(Int(signal.confidence.rounded())) percent")
+    }
+
+    @ViewBuilder
+    private var simpleVetoNote: some View {
+        if !signal.vetoReasons.isEmpty {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
+                Label("Why we're waiting", systemImage: "shield.slash.fill")
+                    .font(.footnote.weight(.bold))
+                    .foregroundStyle(Theme.amber)
+                ForEach(signal.vetoReasons, id: \.self) { reason in
+                    Text("• " + reason).font(.footnote)
+                }
+            }
+            .padding(Theme.Spacing.md)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.amber.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        }
+    }
+
+    // MARK: Pro layout
+
+    private var proBody: some View {
         SurfaceCard(cornerRadius: Theme.Radius.card,
                     tint: signal.side == .neutral && !signal.isVetoed ? nil : signal.accentColor,
                     padding: Theme.Spacing.lg) {
@@ -225,7 +350,7 @@ struct ConfidenceGaugeCard: View {
 
                 case .warning:
                     Button(action: onSemiAutoTrade) {
-                        Label("Execute \(executionMode.badgeText) \(signal.side.label) (Caution)", systemImage: "faceid")
+                        Label("Execute \(executionMode.badgeText) \(verb) (Caution)", systemImage: "faceid")
                             .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -234,7 +359,7 @@ struct ConfidenceGaugeCard: View {
 
                 case .clear:
                     Button(action: onSemiAutoTrade) {
-                        Label("Execute \(executionMode.badgeText) \(signal.side.label)", systemImage: "faceid")
+                        Label("Execute \(executionMode.badgeText) \(verb)", systemImage: "faceid")
                             .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -249,7 +374,7 @@ struct ConfidenceGaugeCard: View {
                     .foregroundStyle(Theme.up)
             } else if let onPaperTrade, !disciplineStatus.isLocked {
                 Button(action: onPaperTrade) {
-                    Label("Log Paper \(signal.side.label)", systemImage: "doc.text.fill")
+                    Label("Log Paper \(verb)", systemImage: "doc.text.fill")
                         .font(.caption.weight(.semibold))
                         .frame(maxWidth: .infinity, minHeight: 44)
                 }
@@ -302,7 +427,7 @@ struct ConfidenceGaugeCard: View {
             case .warning:
                 if prominent {
                     Button(action: onPaperTrade) {
-                        Label("Open Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
+                        Label("Open Paper \(verb) (Caution)", systemImage: "exclamationmark.triangle.fill")
                             .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -310,7 +435,7 @@ struct ConfidenceGaugeCard: View {
                     .tint(Theme.amber)
                 } else {
                     Button(action: onPaperTrade) {
-                        Label("Log Paper \(signal.side.label) (Caution)", systemImage: "exclamationmark.triangle.fill")
+                        Label("Log Paper \(verb) (Caution)", systemImage: "exclamationmark.triangle.fill")
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -320,7 +445,7 @@ struct ConfidenceGaugeCard: View {
             case .clear:
                 if prominent {
                     Button(action: onPaperTrade) {
-                        Label("Open Paper \(signal.side.label)", systemImage: "bolt.fill")
+                        Label("Open Paper \(verb)", systemImage: "bolt.fill")
                             .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -328,7 +453,7 @@ struct ConfidenceGaugeCard: View {
                     .tint(signal.side.color)
                 } else {
                     Button(action: onPaperTrade) {
-                        Label("Log Paper \(signal.side.label)", systemImage: "doc.text.fill")
+                        Label("Log Paper \(verb)", systemImage: "doc.text.fill")
                             .font(.caption.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }
@@ -336,6 +461,37 @@ struct ConfidenceGaugeCard: View {
                 }
             }
         }
+    }
+}
+
+/// Beginner trade plan: three plain-language rows instead of the Entry / SL / TP1-3 grid.
+struct SimpleTradePlan: View {
+    let plan: TradePlan
+
+    var body: some View {
+        VStack(spacing: Theme.Spacing.sm) {
+            row("Enter near", Format.price(plan.entry), Theme.cyan, "scope")
+            row("Exit if wrong", Format.price(plan.stopLoss), Theme.down, "xmark.shield.fill")
+            row("Take profit", Format.price(plan.tp1), Theme.up, "flag.checkered")
+        }
+    }
+
+    private func row(_ title: String, _ value: String, _ color: Color, _ icon: String) -> some View {
+        HStack(spacing: Theme.Spacing.md) {
+            Image(systemName: icon)
+                .foregroundStyle(color)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            Text(title).font(.subheadline)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.bold))
+                .monospacedDigit()
+        }
+        .padding(.horizontal, Theme.Spacing.md)
+        .frame(minHeight: 44)
+        .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.md, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

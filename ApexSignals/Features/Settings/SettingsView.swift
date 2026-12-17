@@ -35,209 +35,24 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        @Bindable var settings = settings
         let _ = settings.credentialsVersion
-        let hasActiveAIKey = alerts.secretStore.has(settings.aiProvider.keychainAccount)
-
         NavigationStack {
             Form {
-                Section {
-                    Picker("Mode", selection: $settings.signalMode) {
-                        ForEach(SignalMode.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }
-                    NavigationLink {
-                        ExpertsSettingsView()
-                    } label: {
-                        LabeledContent("Experts & Weights") {
-                            Text("\(settings.enabledExperts.count) of \(Expert.allCases.count)")
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Toggle("Adaptive weights (last 50)", isOn: $settings.useAdaptiveWeights)
-                } header: {
-                    Text("Signal engine")
-                } footer: {
-                    Text(settings.signalMode.subtitle)
+                experienceSection
+                appearanceSection
+                signalEngineSection
+                if !settings.isSimple || settings.signalMode == .ai {
+                    aiSection
                 }
-
-                Section {
-                    NavigationLink {
-                        AIProvidersView()
-                    } label: {
-                        LabeledContent("Provider") {
-                            HStack(spacing: Theme.Spacing.xs) {
-                                Text(settings.aiProvider.title)
-                                Image(systemName: hasActiveAIKey ? "checkmark.seal.fill" : "key.slash")
-                                    .font(.caption)
-                                    .foregroundStyle(hasActiveAIKey ? Theme.up : Theme.amber)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("AI Provider, \(settings.aiProvider.title), \(hasActiveAIKey ? "API key stored" : "API key missing")")
-                    }
-                } header: {
-                    Text("AI Council")
-                } footer: {
-                    Text("The AI Council only runs when you tap “Ask the Council”, which keeps API costs low. Keys are stored in the iOS Keychain.")
+                alertsSection
+                disciplineSection
+                paperTradingSection
+                if !settings.isSimple {
+                    autoTradingSection
+                    marketDataSection
+                    chartSection
                 }
-
-                Section {
-                    NavigationLink {
-                        AlertsSettingsView()
-                    } label: {
-                        LabeledContent("Signal alerts") {
-                            Text(alertsSummary)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } header: {
-                    Text("Alerts")
-                } footer: {
-                    Text("Get notified locally or via Telegram Bot when actionable signals exceed your confidence threshold.")
-                }
-
-                Section {
-                    let guardInfo = disciplineStatusDescriptor
-                    NavigationLink {
-                        DisciplineSettingsView()
-                    } label: {
-                        LabeledContent("Discipline rules") {
-                            HStack(spacing: Theme.Spacing.xs) {
-                                Image(systemName: guardInfo.icon)
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(guardInfo.color)
-                                    .accessibilityHidden(true)
-                                Text(guardInfo.text)
-                                    .foregroundStyle(guardInfo.color)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Discipline rules, status \(guardInfo.text)")
-                    }
-                } header: {
-                    Text("Discipline Guard")
-                } footer: {
-                    Text("Configure daily loss caps, consecutive-loss tilt lockouts, cooldown timers, overtrade limits, and stop-loss widening warnings.")
-                }
-
-                Section {
-                    let exchange = trading.selectedExchange
-                    let hasAnyExchangeKey = trading.hasCredentials(exchange: exchange, environment: .testnet)
-                        || trading.hasCredentials(exchange: exchange, environment: .live)
-                    let activeAuditPassed = trading.permissionReport(exchange: exchange, environment: .live)?.passedSafetyCheck == true
-                        || trading.permissionReport(exchange: exchange, environment: .testnet)?.passedSafetyCheck == true
-
-                    NavigationLink {
-                        AutoTradingSettingsView()
-                    } label: {
-                        LabeledContent("Execution Mode") {
-                            ExecutionModeBadge(
-                                mode: trading.executionMode,
-                                isPaused: trading.isEmergencyPaused,
-                                compact: true
-                            )
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Execution Mode, \(trading.executionMode.displayName)")
-                    }
-
-                    NavigationLink {
-                        ExchangeKeysView()
-                    } label: {
-                        LabeledContent("Exchange API Keys") {
-                            HStack(spacing: Theme.Spacing.xs) {
-                                Text(exchange.displayName)
-                                    .foregroundStyle(.secondary)
-                                Image(systemName: activeAuditPassed ? "checkmark.shield.fill" : (hasAnyExchangeKey ? "key.fill" : "key.slash"))
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(activeAuditPassed ? Theme.up : (hasAnyExchangeKey ? Theme.cyan : Theme.amber))
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Exchange API Keys, \(exchange.displayName), \(activeAuditPassed ? "verified" : (hasAnyExchangeKey ? "stored" : "not configured"))")
-                    }
-                } header: {
-                    Text("Auto-Trading")
-                } footer: {
-                    Text("Defaults to Paper mode on every cold launch. Requires withdrawal-disabled trade-only keys, Testnet validation, and Face ID to unlock Live Semi-Auto or Guarded Full-Auto.")
-                }
-
-                Section {
-                    Picker("Primary exchange", selection: $settings.primaryExchange) {
-                        ForEach(ExchangeID.selectable) { Text($0.displayName).tag($0) }
-                    }
-                    Toggle("Automatic fallback", isOn: $settings.autoFallback)
-                    Picker("Market", selection: $settings.marketType) {
-                        ForEach(MarketType.allCases) { Text($0.label).tag($0) }
-                    }
-                    Picker("Default timeframe", selection: $settings.defaultTimeframe) {
-                        ForEach(Timeframe.chartChoices) { Text($0.label).tag($0) }
-                    }
-                    LabeledContent("Spot source", value: market.source(for: .spot).displayName)
-                    LabeledContent("Perp source", value: market.source(for: .futures).displayName)
-                } header: {
-                    Text("Market data")
-                } footer: {
-                    Text("If your primary exchange is blocked or down, Apex switches automatically to the other exchange, then to OKX. For Binance spot it also tries Binance's public data mirror. Binance blocks US IP addresses.")
-                }
-
-                Section("Chart") {
-                    Picker("Engine", selection: $settings.chartEngine) {
-                        ForEach(ChartEngine.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
-                    }
-                    Toggle("Signal lines (Entry / SL / TP)", isOn: $settings.showSignalOverlay)
-                    Toggle("EMA 20 / 50 / 200", isOn: $settings.showEMA)
-                    Toggle("Volume", isOn: $settings.showVolume)
-                }
-
-                Section("Appearance") {
-                    Picker("Theme", selection: $settings.theme) {
-                        ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    Toggle("Haptics", isOn: $settings.haptics)
-                }
-
-                Section {
-                    Toggle("Auto paper trade signals", isOn: $settings.autoPaperTrade)
-                    Stepper(value: $settings.paperRiskPercent, in: 0.5...5.0, step: 0.5) {
-                        LabeledContent("Risk per trade") {
-                            Text(String(format: "%.1f%%", settings.paperRiskPercent))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    Picker("Starting balance", selection: $settings.paperStartingBalance) {
-                        ForEach(balanceChoices, id: \.self) { val in
-                            Text("$" + Format.compact(val))
-                                .monospacedDigit()
-                                .tag(val)
-                        }
-                    }
-                    .onChange(of: settings.paperStartingBalance) { _, _ in
-                        portfolio.recomputeStats()
-                    }
-                } header: {
-                    Text("Paper Trading")
-                } footer: {
-                    Text("Paper trades size positions by fixed % risk (capped at 5× equity) and bank 40%/35%/25% at TP1/TP2/TP3 with breakeven trailing stops.")
-                }
-
-                Section("About") {
-                    LabeledContent("Version") {
-                        Text(Bundle.main.appVersion)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    NavigationLink("Risk disclaimer") { DisclaimerView() }
-                    Link(destination: URL(string: "https://www.tradingview.com/lightweight-charts/")!) {
-                        LabeledContent("Charts", value: "TradingView Lightweight Charts™")
-                    }
-                }
+                aboutSection
             }
             .scrollContentBackground(.hidden)
             .background(AppBackground())
@@ -245,6 +60,268 @@ struct SettingsView: View {
             .task {
                 await alerts.refreshAuthorizationStatus()
                 _ = psychology.refreshCombinedDiscipline(portfolio: portfolio, trading: trading)
+            }
+        }
+    }
+
+    // MARK: - Sections
+
+    @ViewBuilder
+    private var experienceSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Picker("Experience", selection: $settings.experience) {
+                ForEach(ExperienceLevel.allCases) { level in
+                    Label(level.title, systemImage: level.icon).tag(level)
+                }
+            }
+            .pickerStyle(.segmented)
+        } header: {
+            Text("Experience")
+        } footer: {
+            Text(settings.experience.subtitle)
+        }
+    }
+
+    @ViewBuilder
+    private var appearanceSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Picker("Theme", selection: $settings.theme) {
+                ForEach(AppTheme.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Toggle("Haptics", isOn: $settings.haptics)
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Dark is true black for OLED screens. System follows your iPhone setting.")
+        }
+    }
+
+    @ViewBuilder
+    private var signalEngineSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Picker("Signals from", selection: $settings.signalMode) {
+                ForEach(SignalMode.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+            }
+            if !settings.isSimple {
+                NavigationLink {
+                    ExpertsSettingsView()
+                } label: {
+                    LabeledContent("Experts & Weights") {
+                        Text("\(settings.enabledExperts.count) of \(Expert.allCases.count)")
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Toggle("Adaptive weights (last 50)", isOn: $settings.useAdaptiveWeights)
+            }
+        } header: {
+            Text("Signals")
+        } footer: {
+            Text(settings.signalMode.subtitle)
+        }
+    }
+
+    @ViewBuilder
+    private var aiSection: some View {
+        let hasActiveAIKey = alerts.secretStore.has(settings.aiProvider.keychainAccount)
+        Section {
+            NavigationLink {
+                AIProvidersView()
+            } label: {
+                LabeledContent("Provider") {
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Text(settings.aiProvider.title)
+                        Image(systemName: hasActiveAIKey ? "checkmark.seal.fill" : "key.slash")
+                            .font(.caption)
+                            .foregroundStyle(hasActiveAIKey ? Theme.up : Theme.amber)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("AI Provider, \(settings.aiProvider.title), \(hasActiveAIKey ? "API key stored" : "API key missing")")
+            }
+        } header: {
+            Text("AI Council")
+        } footer: {
+            Text("The AI Council only runs when you tap “Ask the Council”, which keeps API costs low. Keys are stored in the iOS Keychain.")
+        }
+    }
+
+    @ViewBuilder
+    private var alertsSection: some View {
+        Section {
+            NavigationLink {
+                AlertsSettingsView()
+            } label: {
+                LabeledContent("Signal alerts") {
+                    Text(alertsSummary)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Alerts")
+        } footer: {
+            Text("Get notified on this iPhone or via Telegram when a strong signal appears.")
+        }
+    }
+
+    @ViewBuilder
+    private var disciplineSection: some View {
+        let guardInfo = disciplineStatusDescriptor
+        Section {
+            NavigationLink {
+                DisciplineSettingsView()
+            } label: {
+                LabeledContent(settings.isSimple ? "Protect me from overtrading" : "Discipline rules") {
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Image(systemName: guardInfo.icon)
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(guardInfo.color)
+                            .accessibilityHidden(true)
+                        Text(guardInfo.text)
+                            .foregroundStyle(guardInfo.color)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Discipline rules, status \(guardInfo.text)")
+            }
+        } header: {
+            Text("Discipline Guard")
+        } footer: {
+            Text("Daily loss limits and a cool-down after losing streaks help you stay calm and avoid revenge trading.")
+        }
+    }
+
+    @ViewBuilder
+    private var paperTradingSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Toggle("Practice trade signals automatically", isOn: $settings.autoPaperTrade)
+            if !settings.isSimple {
+                Stepper(value: $settings.paperRiskPercent, in: 0.5...5.0, step: 0.5) {
+                    LabeledContent("Risk per trade") {
+                        Text(String(format: "%.1f%%", settings.paperRiskPercent))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Picker("Starting balance", selection: $settings.paperStartingBalance) {
+                    ForEach(balanceChoices, id: \.self) { val in
+                        Text("$" + Format.compact(val))
+                            .monospacedDigit()
+                            .tag(val)
+                    }
+                }
+                .onChange(of: settings.paperStartingBalance) { _, _ in
+                    portfolio.recomputeStats()
+                }
+            }
+        } header: {
+            Text(settings.isSimple ? "Practice trading" : "Paper Trading")
+        } footer: {
+            Text(settings.isSimple
+                 ? "Practice trades use virtual money so you can learn risk-free."
+                 : "Paper trades size positions by fixed % risk (capped at 5× equity) and bank 40%/35%/25% at TP1/TP2/TP3 with breakeven trailing stops.")
+        }
+    }
+
+    @ViewBuilder
+    private var autoTradingSection: some View {
+        let exchange = trading.selectedExchange
+        let hasAnyExchangeKey = trading.hasCredentials(exchange: exchange, environment: .testnet)
+            || trading.hasCredentials(exchange: exchange, environment: .live)
+        let activeAuditPassed = trading.permissionReport(exchange: exchange, environment: .live)?.passedSafetyCheck == true
+            || trading.permissionReport(exchange: exchange, environment: .testnet)?.passedSafetyCheck == true
+        Section {
+            NavigationLink {
+                AutoTradingSettingsView()
+            } label: {
+                LabeledContent("Execution Mode") {
+                    ExecutionModeBadge(
+                        mode: trading.executionMode,
+                        isPaused: trading.isEmergencyPaused,
+                        compact: true
+                    )
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Execution Mode, \(trading.executionMode.displayName)")
+            }
+
+            NavigationLink {
+                ExchangeKeysView()
+            } label: {
+                LabeledContent("Exchange API Keys") {
+                    HStack(spacing: Theme.Spacing.xs) {
+                        Text(exchange.displayName)
+                            .foregroundStyle(.secondary)
+                        Image(systemName: activeAuditPassed ? "checkmark.shield.fill" : (hasAnyExchangeKey ? "key.fill" : "key.slash"))
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(activeAuditPassed ? Theme.up : (hasAnyExchangeKey ? Theme.cyan : Theme.amber))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Exchange API Keys, \(exchange.displayName), \(activeAuditPassed ? "verified" : (hasAnyExchangeKey ? "stored" : "not configured"))")
+            }
+        } header: {
+            Text("Auto-Trading")
+        } footer: {
+            Text("Defaults to Paper mode on every cold launch. Requires withdrawal-disabled trade-only keys, Testnet validation, and Face ID to unlock Live Semi-Auto or Guarded Full-Auto.")
+        }
+    }
+
+    @ViewBuilder
+    private var marketDataSection: some View {
+        @Bindable var settings = settings
+        Section {
+            Picker("Primary exchange", selection: $settings.primaryExchange) {
+                ForEach(ExchangeID.selectable) { Text($0.displayName).tag($0) }
+            }
+            Toggle("Automatic fallback", isOn: $settings.autoFallback)
+            Picker("Market", selection: $settings.marketType) {
+                ForEach(MarketType.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("Default timeframe", selection: $settings.defaultTimeframe) {
+                ForEach(Timeframe.chartChoices) { Text($0.label).tag($0) }
+            }
+            LabeledContent("Spot source", value: market.source(for: .spot).displayName)
+            LabeledContent("Perp source", value: market.source(for: .futures).displayName)
+        } header: {
+            Text("Market data")
+        } footer: {
+            Text("If your primary exchange is blocked or down, Apex switches automatically to the other exchange, then to OKX. For Binance spot it also tries Binance's public data mirror. Binance blocks US IP addresses.")
+        }
+    }
+
+    @ViewBuilder
+    private var chartSection: some View {
+        @Bindable var settings = settings
+        Section("Chart") {
+            Picker("Engine", selection: $settings.chartEngine) {
+                ForEach(ChartEngine.allCases) { Label($0.title, systemImage: $0.icon).tag($0) }
+            }
+            Toggle("Signal lines (Entry / SL / TP)", isOn: $settings.showSignalOverlay)
+            Toggle("EMA 20 / 50 / 200", isOn: $settings.showEMA)
+            Toggle("Volume", isOn: $settings.showVolume)
+        }
+    }
+
+    @ViewBuilder
+    private var aboutSection: some View {
+        Section("About") {
+            LabeledContent("Version") {
+                Text(Bundle.main.appVersion)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            NavigationLink("Risk disclaimer") { DisclaimerView() }
+            Link(destination: URL(string: "https://www.tradingview.com/lightweight-charts/")!) {
+                LabeledContent("Charts", value: "TradingView Lightweight Charts™")
             }
         }
     }

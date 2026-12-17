@@ -99,7 +99,9 @@ struct ChartScreen: View {
                     onTap: { activeSheet = .council }
                 )
 
-                askAIChartButton
+                if !settings.isSimple || settings.signalMode == .ai {
+                    askAIChartButton
+                }
             }
         }
         .padding(.horizontal, Theme.Spacing.lg)
@@ -212,20 +214,24 @@ struct ChartScreen: View {
     private var toolbarItems: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                Picker("Chart engine", selection: Binding(get: { engine }, set: { engineOverride = $0 })) {
-                    ForEach(ChartEngine.allCases) { e in
-                        Label(e.title, systemImage: e.icon).tag(e)
+                if !settings.isSimple {
+                    Picker("Chart engine", selection: Binding(get: { engine }, set: { engineOverride = $0 })) {
+                        ForEach(ChartEngine.allCases) { e in
+                            Label(e.title, systemImage: e.icon).tag(e)
+                        }
                     }
+                    Divider()
                 }
-                Divider()
-                Toggle("Signal Lines (Entry / SL / TP)", isOn: Binding(
+                Toggle(settings.isSimple ? "Show trade levels" : "Signal Lines (Entry / SL / TP)", isOn: Binding(
                     get: { settings.showSignalOverlay },
                     set: { settings.showSignalOverlay = $0 }
                 ))
-                Toggle("EMA 20 / 50 / 200", isOn: Binding(
-                    get: { settings.showEMA },
-                    set: { settings.showEMA = $0 }
-                ))
+                if !settings.isSimple {
+                    Toggle("EMA 20 / 50 / 200", isOn: Binding(
+                        get: { settings.showEMA },
+                        set: { settings.showEMA = $0 }
+                    ))
+                }
                 Toggle("Volume", isOn: Binding(
                     get: { settings.showVolume },
                     set: { settings.showVolume = $0 }
@@ -233,7 +239,7 @@ struct ChartScreen: View {
             } label: {
                 Image(systemName: engine.icon)
             }
-            .accessibilityLabel("Chart engine and overlays")
+            .accessibilityLabel(settings.isSimple ? "Chart options" : "Chart engine and overlays")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -383,12 +389,20 @@ struct PriceHeader: View {
 struct TimeframeBar: View {
     @Binding var selection: Timeframe
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppSettings.self) private var settings
+
+    /// Simple mode shows five friendly choices (plus the active one if it came from Pro).
+    private var choices: [Timeframe] {
+        guard settings.isSimple else { return Timeframe.chartChoices }
+        let friendly: Set<Timeframe> = [.m5, .m15, .h1, .h4, .d1]
+        return Timeframe.chartChoices.filter { friendly.contains($0) || $0 == selection }
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: Theme.Spacing.sm) {
                 HStack(spacing: Theme.Spacing.sm) {
-                    ForEach(Timeframe.chartChoices) { tf in
+                    ForEach(choices) { tf in
                         Button {
                             if reduceMotion {
                                 selection = tf
@@ -413,6 +427,7 @@ struct TimeframeBar: View {
 // MARK: - Live Council Signal Strip (Content Layer)
 
 struct CouncilSignalStrip: View {
+    @Environment(AppSettings.self) private var settings
     let trend: TrendSnapshot
     let signal: CouncilSignal?
     var aiOutcome: AICouncilOutcome? = nil
@@ -429,7 +444,7 @@ struct CouncilSignalStrip: View {
                     HStack(spacing: Theme.Spacing.sm) {
                         if let signal {
                             SignalBadgePill(signal: signal, compact: false)
-                            if let ai = aiOutcome {
+                            if !settings.isSimple, let ai = aiOutcome {
                                 HStack(spacing: 2) {
                                     Image(systemName: "sparkles")
                                         .font(.caption2.weight(.bold))
@@ -442,8 +457,10 @@ struct CouncilSignalStrip: View {
                                 .padding(.vertical, Theme.Spacing.xs)
                                 .background(Theme.violet.opacity(0.18), in: .capsule)
                             }
-                            ForEach(signal.htfConfirmations) { htf in
-                                HTFChip(alignment: htf)
+                            if !settings.isSimple {
+                                ForEach(signal.htfConfirmations) { htf in
+                                    HTFChip(alignment: htf)
+                                }
                             }
                         } else if isEvaluating {
                             ProgressView().controlSize(.mini)
@@ -455,7 +472,7 @@ struct CouncilSignalStrip: View {
                             pill("EMA50", trend.vsEMA50)
                         }
                         Spacer(minLength: Theme.Spacing.xs)
-                        if let rsi = trend.rsi {
+                        if !settings.isSimple, let rsi = trend.rsi {
                             Text("RSI \(String(format: "%.0f", rsi))")
                                 .font(.caption.weight(.bold)).monospacedDigit()
                                 .foregroundStyle(rsi >= 70 ? Theme.down : rsi <= 30 ? Theme.up : .secondary)
@@ -468,13 +485,15 @@ struct CouncilSignalStrip: View {
 
                     if let plan = signal?.tradePlan, signal?.isActionable == true {
                         HStack(spacing: Theme.Spacing.md) {
-                            miniLevel("E", plan.entry, Theme.cyan)
-                            miniLevel("SL", plan.stopLoss, Theme.down)
-                            miniLevel("TP1", plan.tp1, Theme.up)
+                            miniLevel(settings.isSimple ? "Enter" : "E", plan.entry, Theme.cyan)
+                            miniLevel(settings.isSimple ? "Stop" : "SL", plan.stopLoss, Theme.down)
+                            miniLevel(settings.isSimple ? "Target" : "TP1", plan.tp1, Theme.up)
                             Spacer(minLength: 0)
-                            Text(String(format: "%.1fR", plan.riskRewardTP1))
-                                .font(.caption2.weight(.heavy)).monospacedDigit()
-                                .foregroundStyle(Theme.up)
+                            if !settings.isSimple {
+                                Text(String(format: "%.1fR", plan.riskRewardTP1))
+                                    .font(.caption2.weight(.heavy)).monospacedDigit()
+                                    .foregroundStyle(Theme.up)
+                            }
                         }
                     } else if let veto = signal?.vetoReasons.first {
                         HStack(spacing: Theme.Spacing.sm) {
@@ -569,7 +588,9 @@ struct ChartCouncilSheet: View {
                         )
                     }
 
-                    aiControlCard
+                    if !settings.isSimple || settings.signalMode == .ai {
+                        aiControlCard
+                    }
 
                     if let signal = vm.signal {
                         ConfidenceGaugeCard(
@@ -602,18 +623,34 @@ struct ChartCouncilSheet: View {
                         }
                     }
 
-                    if let context = vm.context {
+                    if !settings.isSimple, let context = vm.context {
                         MarketContextStrip(context: context)
                     }
 
                     if let signal = vm.signal {
-                        votesSection(for: signal)
+                        if settings.isSimple {
+                            DisclosureGroup {
+                                VStack(spacing: Theme.Spacing.md) {
+                                    votesSection(for: signal)
+                                }
+                                .padding(.top, Theme.Spacing.md)
+                            } label: {
+                                Label("See how the experts voted", systemImage: "person.3.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(minHeight: 44, alignment: .leading)
+                            }
+                            .tint(Theme.accent)
+                            .padding(.horizontal, Theme.Spacing.lg)
+                            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.Radius.xl, style: .continuous))
+                        } else {
+                            votesSection(for: signal)
+                        }
                     }
                 }
                 .padding(Theme.Spacing.lg)
             }
             .background(AppBackground())
-            .navigationTitle("\(Symbol.base(of: vm.symbol)) · \(vm.timeframe.label) Council")
+            .navigationTitle(settings.isSimple ? "\(Symbol.base(of: vm.symbol)) Signal" : "\(Symbol.base(of: vm.symbol)) · \(vm.timeframe.label) Council")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

@@ -26,6 +26,22 @@ struct MarketsView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
 
+                if store.symbols.isEmpty {
+                    Section {
+                        ContentUnavailableView {
+                            Label("Your watchlist is empty", systemImage: "star")
+                        } description: {
+                            Text("Add a coin to see its price and a simple Buy / Sell / Wait signal.")
+                        } actions: {
+                            Button("Add a coin") { showAdd = true }
+                                .buttonStyle(.glassProminent)
+                                .tint(Theme.accent)
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+
                 Section {
                     ForEach(store.symbols, id: \.self) { symbol in
                         NavigationLink(value: ChartRoute(symbol: symbol)) {
@@ -58,10 +74,11 @@ struct MarketsView: View {
                                 } else {
                                     Image(systemName: "bolt.horizontal.circle")
                                 }
-                                Text(isScanningWatchlist ? "Scanning…" : "Scan Signals")
+                                Text(isScanningWatchlist ? "Updating…" : (settings.isSimple ? "Update signals" : "Scan Signals"))
                             }
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(Theme.accent)
+                            .frame(minHeight: 44)
                         }
                         .disabled(isScanningWatchlist)
                     }
@@ -72,7 +89,7 @@ struct MarketsView: View {
             .scrollContentBackground(.hidden)
             .background(AppBackground())
             .environment(\.editMode, $editMode)
-            .navigationTitle("Apex Signals")
+            .navigationTitle(settings.isSimple ? "Markets" : "Apex Signals")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button(editMode.isEditing ? "Done" : "Edit") {
@@ -144,12 +161,14 @@ struct MarketPulseCard: View {
                         Text(store.isLive ? "Live" : "Connecting…")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(store.isLive ? Theme.up : Theme.amber)
-                        Text("· \(market.source(for: settings.marketType).displayName)")
-                            .font(.caption).foregroundStyle(.secondary)
+                        if !settings.isSimple {
+                            Text("· \(market.source(for: settings.marketType).displayName)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Picker("Market", selection: $settings.marketType) {
-                        ForEach(MarketType.allCases) { Text($0.label).tag($0) }
+                        ForEach(MarketType.allCases) { Text(settings.isSimple && $0 == .futures ? "Futures" : $0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .fixedSize()
@@ -170,7 +189,7 @@ struct MarketPulseCard: View {
                     }
                 }
 
-                if !store.allTickers.isEmpty {
+                if !settings.isSimple, !store.allTickers.isEmpty {
                     let b = breadth
                     VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
                         HStack {
@@ -198,6 +217,7 @@ struct MarketPulseCard: View {
 // MARK: - Row (Content Layer — solid OLED surface for 120fps scrolling)
 
 struct WatchRow: View {
+    @Environment(AppSettings.self) private var settings
     let symbol: String
     let ticker: Ticker?
     let sparkline: [Double]?
@@ -214,8 +234,10 @@ struct WatchRow: View {
                             SignalBadgePill(signal: signal, compact: true)
                         }
                     }
-                    Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if !settings.isSimple {
+                        Text(ticker.map { "Vol $" + Format.compact($0.quoteVolume) } ?? "USDT")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer(minLength: Theme.Spacing.xs)
                 if let sparkline, sparkline.count > 1 {

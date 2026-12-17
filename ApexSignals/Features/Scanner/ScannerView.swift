@@ -122,7 +122,7 @@ struct ScannerView: View {
                 .padding(.bottom, Theme.Spacing.xxl)
             }
             .background(AppBackground())
-            .navigationTitle("Scanner")
+            .navigationTitle(settings.isSimple ? "Discover" : "Scanner")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -185,6 +185,7 @@ struct ScannerView: View {
 // MARK: - Hero Panel (Content Layer)
 
 private struct ScannerHeroPanel: View {
+    @Environment(AppSettings.self) private var settings
     let scanner: ScannerService
     let selectedMarket: MarketType
     let selectedTimeframe: Timeframe
@@ -205,15 +206,22 @@ private struct ScannerHeroPanel: View {
                         .foregroundStyle(Theme.accent)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Top-50 Quant Scanner")
+                        Text(settings.isSimple ? "Find the best setups" : "Top-50 Quant Scanner")
                             .font(.headline)
-                        if !scanner.results.isEmpty {
+                        if !scanner.results.isEmpty, settings.isSimple {
+                            Text("\(scanner.actionableCount) good setups · \(scanner.longCount) Buy · \(scanner.shortCount) Sell")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                        } else if !scanner.results.isEmpty {
                             Text("\(scanner.actionableCount) actionable · \(scanner.longCount)L · \(scanner.shortCount)S")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         } else {
-                            Text("\(selectedMarket.label) · \(selectedTimeframe.label) · On-device")
+                            Text(settings.isSimple
+                                 ? "Checks the 50 biggest coins for you"
+                                 : "\(selectedMarket.label) · \(selectedTimeframe.label) · On-device")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -253,7 +261,7 @@ private struct ScannerHeroPanel: View {
                     .tint(Theme.amber)
                 } else {
                     Button(action: onScan) {
-                        Label("Scan Top 50", systemImage: "magnifyingglass")
+                        Label(settings.isSimple ? "Find best setups" : "Scan Top 50", systemImage: "magnifyingglass")
                             .font(.subheadline.weight(.bold))
                             .frame(maxWidth: .infinity, minHeight: 44)
                     }

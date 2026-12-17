@@ -4,7 +4,7 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 
 > **Not financial advice.** No indicator, expert system or AI predicts markets reliably. Apex Signals is built to *measure* every signal (paper trading, per-expert win rates, backtests) so you trust only what the numbers prove.
 
-## Status: All 5 Phases Complete (`v0.5.1` — Build 6)
+## Status: All 5 Phases Complete (`v0.6.0` — Build 7)
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -13,6 +13,12 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 | 3 (`v0.3.0`) | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ✅ |
 | 4 (`v0.4.0`) | Discipline guard, trade journal, weekly AI review | ✅ |
 | 5 (`v0.5.1`) | Signed auto-trading + hardened ad-hoc signed IPA packaging & CI verification gate | ✅ |
+| UX (`v0.6.0`) | **Simple / Pro experience**, first-launch welcome, plain-language Buy / Sell / Wait verdicts, decluttered Settings | ✅ |
+
+### Simple vs Pro
+Apex Signals now opens in **Simple** mode (switch any time in *Settings → Experience*):
+- **Simple** — Buy / Sell / Wait verdicts with a confidence bar, a 3-line trade plan (Enter near / Exit if wrong / Take profit), five friendly timeframes, practice (paper) trading, and only the essential settings. Expert votes are one tap away.
+- **Pro** — the full terminal: all expert cards and weights, derivatives context, backtester, leaderboard, signal history, chart engines & overlays, market-data and auto-trading settings.
 
 ### Phase 1–5 features
 - **Markets**: live watchlist over WebSockets, 24h sparklines, live Quant Council signal badges, market breadth, Spot/Perp switch, add/search/reorder coins

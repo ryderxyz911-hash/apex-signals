@@ -16,6 +16,8 @@ final class AppSettings {
         static let showEMA = "showEMA"
         static let showVolume = "showVolume"
         static let theme = "theme"
+        static let experience = "experienceLevel"
+        static let hasSeenWelcome = "hasSeenWelcome"
         static let haptics = "haptics"
         static let signalMode = "signalMode"
         static let enabledExperts = "enabledExperts"
@@ -43,6 +45,10 @@ final class AppSettings {
     var showVolume: Bool { didSet { defaults.set(showVolume, forKey: Key.showVolume) } }
     var showSignalOverlay: Bool { didSet { defaults.set(showSignalOverlay, forKey: Key.showSignalOverlay) } }
     var theme: AppTheme { didSet { defaults.set(theme.rawValue, forKey: Key.theme) } }
+    var experience: ExperienceLevel { didSet { defaults.set(experience.rawValue, forKey: Key.experience) } }
+    var hasSeenWelcome: Bool { didSet { defaults.set(hasSeenWelcome, forKey: Key.hasSeenWelcome) } }
+    /// True for the beginner-friendly default experience.
+    var isSimple: Bool { experience == .simple }
     var haptics: Bool { didSet { defaults.set(haptics, forKey: Key.haptics) } }
     var signalMode: SignalMode { didSet { defaults.set(signalMode.rawValue, forKey: Key.signalMode) } }
     var enabledExperts: Set<Expert> {
@@ -102,6 +108,8 @@ final class AppSettings {
         showVolume = bool(Key.showVolume, true)
         showSignalOverlay = bool(Key.showSignalOverlay, true)
         theme = value(Key.theme, AppTheme.dark)
+        experience = value(Key.experience, ExperienceLevel.simple)
+        hasSeenWelcome = bool(Key.hasSeenWelcome, false)
         haptics = bool(Key.haptics, true)
         signalMode = value(Key.signalMode, SignalMode.quant)
         if let stored = defaults.stringArray(forKey: Key.enabledExperts) {

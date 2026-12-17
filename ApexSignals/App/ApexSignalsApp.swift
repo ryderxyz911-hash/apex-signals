@@ -137,6 +137,14 @@ struct RootView: View {
             .tabBarMinimizeBehavior(.onScrollDown)
             .tint(Theme.accent)
             .preferredColorScheme(settings.theme.colorScheme)
+            .sheet(isPresented: Binding(
+                get: { !settings.hasSeenWelcome },
+                set: { if !$0 { settings.hasSeenWelcome = true } }
+            )) {
+                WelcomeView { settings.hasSeenWelcome = true }
+                    .environment(settings)
+                    .presentationDetents([.large])
+            }
             .sensoryFeedback(.selection, trigger: router.selectedTab) { _, _ in settings.haptics }
             .task { await watchlist.start() }
             .task { await alerts.refreshAuthorizationStatus() }
@@ -154,14 +162,19 @@ struct RootView: View {
 
     private var tabView: some View {
         @Bindable var router = router
+        let simple = settings.isSimple
+        let signalsTitle: String = simple ? "Signals" : "Council"
+        let signalsIcon: String = simple ? "bolt.circle.fill" : "person.3.sequence.fill"
+        let discoverTitle: String = simple ? "Discover" : "Scanner"
+        let discoverIcon: String = simple ? "sparkle.magnifyingglass" : "scope"
         return TabView(selection: $router.selectedTab) {
             Tab("Markets", systemImage: "chart.line.uptrend.xyaxis", value: AppTab.markets) {
                 MarketsView()
             }
-            Tab("Council", systemImage: "person.3.sequence.fill", value: AppTab.council) {
+            Tab(signalsTitle, systemImage: signalsIcon, value: AppTab.council) {
                 CouncilView()
             }
-            Tab("Scanner", systemImage: "scope", value: AppTab.scanner) {
+            Tab(discoverTitle, systemImage: discoverIcon, value: AppTab.scanner) {
                 ScannerView()
             }
             Tab("Portfolio", systemImage: "briefcase.fill", value: AppTab.portfolio) {

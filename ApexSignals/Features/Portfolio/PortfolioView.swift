@@ -55,6 +55,15 @@ struct PortfolioView: View {
 
     private var stats: PortfolioStats { portfolio.stats }
 
+    /// Simple mode keeps just the two sections beginners need; Pro shows everything.
+    private var availableTabs: [SectionTab] {
+        settings.isSimple ? [.positions, .journal] : SectionTab.allCases
+    }
+
+    private var currentTab: SectionTab {
+        availableTabs.contains(activeTab) ? activeTab : .positions
+    }
+
     var body: some View {
         NavigationStack {
             portfolioScrollView
@@ -118,9 +127,9 @@ struct PortfolioView: View {
 
         accountHeroCard
 
-        PortfolioSectionBar(selection: $activeTab)
+        PortfolioSectionBar(selection: $activeTab, tabs: availableTabs)
 
-        if activeTab != .backtest && activeTab != .journal {
+        if currentTab != .backtest && currentTab != .journal {
             kpiGrid
             if stats.equityCurve.count > 1 {
                 equityCurveCard
@@ -130,7 +139,7 @@ struct PortfolioView: View {
 
     @ViewBuilder
     private var activeTabSection: some View {
-        switch activeTab {
+        switch currentTab {
         case .positions:
             positionsSection
         case .leaderboard:
@@ -223,7 +232,7 @@ struct PortfolioView: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.md) {
                 HStack {
                     HStack(spacing: Theme.Spacing.sm) {
-                        Text("Paper account").font(.headline)
+                        Text(settings.isSimple ? "Practice account" : "Paper account").font(.headline)
                         ExecutionModeBadge(environment: .paper, compact: true)
                         Text(settings.autoPaperTrade ? "AUTO" : "MANUAL")
                             .font(.caption2.weight(.heavy))
@@ -260,10 +269,12 @@ struct PortfolioView: View {
                     ChangePill(percent: stats.totalPnLPercent)
                 }
 
-                HStack(spacing: Theme.Spacing.lg) {
-                    subStat("Net P&L", (stats.totalPnL >= 0 ? "+$" : "-$") + Format.price(abs(stats.totalPnL)), pnlColor)
-                    subStat("Realized", (stats.realizedBalance < 0 ? "-$" : "$") + Format.price(abs(stats.realizedBalance)), .primary)
-                    subStat("Risk / Trade", String(format: "%.1f%%", settings.paperRiskPercent), Theme.cyan)
+                if !settings.isSimple {
+                    HStack(spacing: Theme.Spacing.lg) {
+                        subStat("Net P&L", (stats.totalPnL >= 0 ? "+$" : "-$") + Format.price(abs(stats.totalPnL)), pnlColor)
+                        subStat("Realized", (stats.realizedBalance < 0 ? "-$" : "$") + Format.price(abs(stats.realizedBalance)), .primary)
+                        subStat("Risk / Trade", String(format: "%.1f%%", settings.paperRiskPercent), Theme.cyan)
+                    }
                 }
             }
         }
@@ -289,27 +300,31 @@ struct PortfolioView: View {
                 icon: "target",
                 color: (stats.winRatePercent ?? 50) >= 50 ? Theme.up : Theme.down
             )
+            if !settings.isSimple {
+                statTile(
+                    "Profit factor",
+                    stats.profitFactor.map { $0 >= 99 ? "∞" : String(format: "%.2f", $0) } ?? "—",
+                    subtitle: "Gross win / loss",
+                    icon: "chart.line.uptrend.xyaxis",
+                    color: (stats.profitFactor ?? 1) >= 1.2 ? Theme.up : Theme.amber
+                )
+            }
             statTile(
-                "Profit factor",
-                stats.profitFactor.map { $0 >= 99 ? "∞" : String(format: "%.2f", $0) } ?? "—",
-                subtitle: "Gross win / loss",
-                icon: "chart.line.uptrend.xyaxis",
-                color: (stats.profitFactor ?? 1) >= 1.2 ? Theme.up : Theme.amber
-            )
-            statTile(
-                "Max drawdown",
+                settings.isSimple ? "Biggest drop" : "Max drawdown",
                 String(format: "%.2f%%", stats.maxDrawdownPercent),
-                subtitle: "Peak-to-trough",
+                subtitle: settings.isSimple ? "From your best balance" : "Peak-to-trough",
                 icon: "arrow.down.right",
                 color: stats.maxDrawdownPercent > 10 ? Theme.down : Theme.cyan
             )
-            statTile(
-                "Avg R-multiple",
-                stats.averageR.map { String(format: "%+.2fR", $0) } ?? "—",
-                subtitle: "\(portfolio.signalHistory.count) signals logged",
-                icon: "bolt.fill",
-                color: (stats.averageR ?? 0) >= 0 ? Theme.up : Theme.down
-            )
+            if !settings.isSimple {
+                statTile(
+                    "Avg R-multiple",
+                    stats.averageR.map { String(format: "%+.2fR", $0) } ?? "—",
+                    subtitle: "\(portfolio.signalHistory.count) signals logged",
+                    icon: "bolt.fill",
+                    color: (stats.averageR ?? 0) >= 0 ? Theme.up : Theme.down
+                )
+            }
         }
     }
 
@@ -386,14 +401,18 @@ struct PortfolioView: View {
 
     @ViewBuilder
     private var positionsSection: some View {
-        LiveExecutionSection(showEmergencyControl: false)
+        if !settings.isSimple || trading.executionMode != .paper {
+            LiveExecutionSection(showEmergencyControl: false)
+        }
 
         if portfolio.openPositions.isEmpty && portfolio.closedPositions.isEmpty {
             SurfaceCard(cornerRadius: Theme.Radius.xl, padding: Theme.Spacing.lg) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.sm) {
-                    Label("Waiting for your first paper trade", systemImage: "tray")
+                    Label(settings.isSimple ? "No practice trades yet" : "Waiting for your first paper trade", systemImage: "tray")
                         .font(.subheadline.weight(.semibold))
-                    Text("Open any chart or tap the Council tab. Qualifying Quant Council signals automatically open a paper position and track TP1–TP3 or SL live.")
+                    Text(settings.isSimple
+                         ? "Open a coin and tap its signal. Strong Buy or Sell signals are practised automatically with virtual money, so you can learn risk-free."
+                         : "Open any chart or tap the Council tab. Qualifying Quant Council signals automatically open a paper position and track TP1–TP3 or SL live.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -585,6 +604,7 @@ private struct PortfolioLifecycleModifier: ViewModifier {
 
 private struct PortfolioSectionBar: View {
     @Binding var selection: PortfolioView.SectionTab
+    var tabs: [PortfolioView.SectionTab] = PortfolioView.SectionTab.allCases
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var sectionNamespace
 
@@ -592,7 +612,7 @@ private struct PortfolioSectionBar: View {
         ScrollView(.horizontal, showsIndicators: false) {
             GlassEffectContainer(spacing: Theme.Spacing.sm) {
                 HStack(spacing: Theme.Spacing.sm) {
-                    ForEach(PortfolioView.SectionTab.allCases) { tab in
+                    ForEach(tabs) { tab in
                         Button {
                             if reduceMotion {
                                 selection = tab
