@@ -4,7 +4,7 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 
 > **Not financial advice.** No indicator, expert system or AI predicts markets reliably. Apex Signals is built to *measure* every signal (paper trading, per-expert win rates, backtests) so you trust only what the numbers prove.
 
-## Status: All 5 Phases Complete (`v0.5.0` — Build 5)
+## Status: All 5 Phases Complete (`v0.5.1` — Build 6)
 
 | Phase | Scope | Status |
 |---|---|---|
@@ -12,7 +12,7 @@ A native iOS crypto signal app with Liquid Glass design: an expert council of tr
 | 2 (`v0.2.0`) | Quant Council (7 experts + Risk veto), multi-timeframe, adaptive weights, paper trading + stats, chart overlays | ✅ |
 | 3 (`v0.3.0`) | AI Council (Gemini / OpenAI / Claude / OpenRouter), backtester, setup scanner, notifications + Telegram | ✅ |
 | 4 (`v0.4.0`) | Discipline guard, trade journal, weekly AI review | ✅ |
-| 5 (`v0.5.0`) | Signed auto-trading: HMAC-SHA256 Binance/Bybit, withdrawal check, testnet → semi-auto (Face ID) → guarded full-auto | ✅ |
+| 5 (`v0.5.1`) | Signed auto-trading + hardened ad-hoc signed IPA packaging & CI verification gate | ✅ |
 
 ### Phase 1–5 features
 - **Markets**: live watchlist over WebSockets, 24h sparklines, live Quant Council signal badges, market breadth, Spot/Perp switch, add/search/reorder coins
@@ -31,10 +31,9 @@ Primary exchange (Binance or Bybit) → the other one → OKX. For Binance spot,
 ## Build the IPA (no Mac needed)
 Every push to `main` runs `.github/workflows/build-ipa.yml` on GitHub's macOS 26 runner (`macos-26-intel`: macOS 26 + Xcode 26.6, iOS 26.5 SDK):
 1. `xcodegen generate` creates `ApexSignals.xcodeproj` from `project.yml`
-2. `xcodebuild` builds a Release version for `iphoneos` with code signing disabled
-3. `Payload/ApexSignals.app` is zipped into **`ApexSignals.ipa`**
-
-Download it from **Actions → latest run → Artifacts → `ApexSignals-unsigned-ipa`**. Pushing a tag such as `v0.5.0` also attaches the IPA to a GitHub Release.
+2. `xcodebuild` builds a Release version for `iphoneos` (failing immediately on any compile error)
+3. `Payload/ApexSignals.app` is stripped of extended attributes, ad-hoc signed (`codesign --force --sign - --timestamp=none`), packaged with uncompressed `Info.plist` into **`ApexSignals.ipa`**, and validated by a strict Mach-O + ZIP verification gate
+4. Uploaded directly as **`ApexSignals.ipa`** (no `.zip` wrapper) in Actions Artifacts, and attached to GitHub Releases on version tags (`v*`)
 
 ### Build locally on a Mac (optional)
 ```bash
@@ -43,10 +42,11 @@ xcodegen generate
 open ApexSignals.xcodeproj   # Xcode 26+
 ```
 
-## Install with SideStore
-1. Download `ApexSignals.ipa` to your iPhone (Files app).
-2. Open **SideStore → My Apps → +** and pick the IPA. SideStore signs it with your Apple ID.
-3. Refresh in SideStore at least every **7 days** (free Apple ID limit; at most 3 sideloaded apps at once).
+## Install with SideStore or LiveContainer
+1. Download **`ApexSignals.ipa`** directly from **[GitHub Releases](https://github.com/ryderxyz911-hash/apex-signals/releases/latest)** (no `.zip` extraction needed — **do not** unzip `ApexSignals.ipa`).
+2. Confirm the downloaded `ApexSignals.ipa` is **`~4.6 MB`** in the iOS Files app (remove any older smaller copies from `Downloads`).
+3. Import `ApexSignals.ipa` directly into **SideStore** (`My Apps → +`) or **LiveContainer** (`Apps → + → Import IPA`). SideStore/LiveContainer re-signs it with your Apple ID.
+4. Refresh in SideStore at least every **7 days** (free Apple ID limit; at most 3 sideloaded apps at once, or unlimited via LiveContainer).
 
 ## Project layout
 ```

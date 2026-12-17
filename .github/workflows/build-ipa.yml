@@ -61,6 +61,7 @@ jobs:
       - name: Build (unsigned)
         run: |
           set -o pipefail
+          BUILD_STATUS=0
           xcodebuild \
             -project ApexSignals.xcodeproj \
             -scheme ApexSignals \
@@ -71,34 +72,133 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build | tee xcodebuild.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true
-          if [ ! -d build/Build/Products/Release-iphoneos/ApexSignals.app ]; then
+            build > xcodebuild.log 2>&1 || BUILD_STATUS=$?
+
+          grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" xcodebuild.log || true
+
+          if [ "$BUILD_STATUS" -ne 0 ] || ! grep -q "\*\* BUILD SUCCEEDED \*\*" xcodebuild.log; then
+            echo "::error::xcodebuild failed with status $BUILD_STATUS"
             echo "::group::Compiler errors with context"
             grep -n -B3 -A8 -E "error:|\*\* BUILD FAILED" xcodebuild.log | head -400 || true
             echo "::endgroup::"
             exit 1
           fi
 
-      - name: Package IPA
+      - name: Package, ad-hoc sign, and verify IPA
         run: |
-          rm -rf Payload && mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/ApexSignals.app Payload/
-          zip -qry ApexSignals.ipa Payload
+          set -euo pipefail
+          APP_SRC="build/Build/Products/Release-iphoneos/ApexSignals.app"
+          APP_DST="Payload/ApexSignals.app"
+          BIN_DST="$APP_DST/ApexSignals"
+
+          # 1. Copy clean app bundle without resource forks or macOS extended attributes
+          rm -rf Payload ApexSignals.ipa
+          mkdir -p Payload
+          ditto --norsrc "$APP_SRC" "$APP_DST"
+          xattr -cr "$APP_DST"
+
+          # 2. Pre-pack executable verification
+          if [ ! -f "$BIN_DST" ] || [ ! -x "$BIN_DST" ]; then
+            echo "::error::Missing or non-executable Mach-O binary at $BIN_DST"
+            ls -la "$APP_DST"
+            exit 1
+          fi
+
+          BIN_SIZE=$(stat -f%z "$BIN_DST")
+          echo "Mach-O binary size: $BIN_SIZE bytes"
+          if [ "$BIN_SIZE" -lt 1000000 ]; then
+            echo "::error::Mach-O binary unexpectedly small ($BIN_SIZE bytes)"
+            exit 1
+          fi
+
+          FILE_INFO=$(file "$BIN_DST")
+          echo "Binary type: $FILE_INFO"
+          echo "$FILE_INFO" | grep -q "Mach-O 64-bit executable arm64" || {
+            echo "::error::Expected arm64 Mach-O executable, got: $FILE_INFO"
+            exit 1
+          }
+
+          # 3. Ad-hoc sign bundle so LC_CODE_SIGNATURE & _CodeSignature/CodeResources exist cleanly
+          #    for SideStore (CodeSignKit/ldid), LiveContainer (CodeSigner/LCMachOUtils), and Sideloadly.
+          codesign --force --sign - --timestamp=none "$APP_DST"
+          codesign --verify --deep --strict --verbose=2 "$APP_DST"
+
+          # 4. Package IPA: zero AppleDouble/xattr entries, Info.plist stored uncompressed (method 0)
+          COPYFILE_DISABLE=1 zip -qry -n .plist ApexSignals.ipa Payload
+
+          # 5. Forensic post-pack IPA verification gate (fails CI before upload/release on any defect)
+          unzip -tq ApexSignals.ipa
+          python3 - <<'PY'
+          import plistlib, struct, zipfile
+
+          with zipfile.ZipFile("ApexSignals.ipa", "r") as zf:
+              infos = {i.filename: i for i in zf.infolist()}
+              assert "Payload/ApexSignals.app/Info.plist" in infos, "Missing Info.plist in IPA"
+              assert "Payload/ApexSignals.app/ApexSignals" in infos, "Missing Payload/ApexSignals.app/ApexSignals in IPA"
+              assert "Payload/ApexSignals.app/_CodeSignature/CodeResources" in infos, "Missing _CodeSignature/CodeResources in IPA"
+
+              plist_info = infos["Payload/ApexSignals.app/Info.plist"]
+              assert plist_info.compress_type == zipfile.ZIP_STORED, f"Info.plist must be stored (0), got {plist_info.compress_type}"
+              plist = plistlib.loads(zf.read("Payload/ApexSignals.app/Info.plist"))
+              exe = plist.get("CFBundleExecutable")
+              assert exe == "ApexSignals", f"CFBundleExecutable mismatch: {exe!r}"
+              assert plist.get("CFBundleIdentifier") == "com.apexsignals.app", f"Bundle ID mismatch: {plist.get('CFBundleIdentifier')!r}"
+
+              bin_info = infos["Payload/ApexSignals.app/ApexSignals"]
+              assert bin_info.file_size >= 1_000_000, f"Binary too small in IPA: {bin_info.file_size}"
+              mode = (bin_info.external_attr >> 16) & 0o777
+              assert (mode & 0o111) != 0, f"Binary not executable in IPA zip attrs: {oct(mode)}"
+
+              data = zf.read("Payload/ApexSignals.app/ApexSignals")
+              magic, cputype, _, filetype, ncmds, sizeofcmds, _, _ = struct.unpack_from("<IIIIIIII", data, 0)
+              assert magic == 0xFEEDFACF and cputype == 0x0100000C and filetype == 2, "Not arm64 Mach-O64 executable"
+              off = 32
+              has_cs = False
+              for _ in range(ncmds):
+                  cmd, cmdsize = struct.unpack_from("<II", data, off)
+                  if cmd == 0x1D:  # LC_CODE_SIGNATURE
+                      dataoff, datasize = struct.unpack_from("<II", data, off + 8)
+                      assert dataoff + datasize <= len(data) and dataoff + datasize >= len(data) - 7, (
+                          f"LC_CODE_SIGNATURE misaligned: {dataoff}+{datasize} vs {len(data)}"
+                      )
+                      has_cs = True
+                  off += cmdsize
+              assert has_cs, "Missing LC_CODE_SIGNATURE load command after ad-hoc codesign"
+
+              for name in infos:
+                  assert not name.startswith("__MACOSX") and "/._" not in name, f"AppleDouble/junk entry in IPA: {name}"
+
+              print(
+                  f"IPA verified OK: version={plist.get('CFBundleShortVersionString')} "
+                  f"build={plist.get('CFBundleVersion')} entries={len(infos)} "
+                  f"bin={bin_info.file_size}B mode={oct(mode)}"
+              )
+          PY
+
+          IPA_SIZE=$(stat -f%z ApexSignals.ipa)
+          if [ "$IPA_SIZE" -lt 2000000 ]; then
+            echo "::error::ApexSignals.ipa unexpectedly small ($IPA_SIZE bytes)"
+            exit 1
+          fi
+          unzip -lv ApexSignals.ipa
+          shasum -a 256 ApexSignals.ipa
           ls -lh ApexSignals.ipa
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload IPA artifact (direct .ipa, no .zip wrapper)
+        uses: actions/upload-artifact@v7
         with:
-          name: ApexSignals-unsigned-ipa
           path: ApexSignals.ipa
+          archive: false
+          if-no-files-found: error
           retention-days: 30
 
       - name: Upload build log on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: xcodebuild-log
           path: xcodebuild.log
+          retention-days: 7
 
       - name: Publish release (tags only)
         if: startsWith(github.ref, 'refs/tags/v')
